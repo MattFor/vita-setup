@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install clang-format and ruff
+        run: |
+          pipx install clang-format==23.1.0
+          pipx install ruff==0.16.5
+
+      - name: clang-format
+        run: clang-format --dry-run --Werror src/*.[ch] tests/*.[ch]
+
+      - name: Prettier
+        run: npx --yes prettier@3.9.6 --check .
+
+      - name: Ruff
+        run: |
+          ruff check --output-format=github .
+          ruff format --check .
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # The program `vita` of vita-driver has a checker of its own for config.txt.
+      VITA_URL: https://github.com/MattFor/vita-driver/releases/download/v1.0.1/vita-driver-cli-x86_64-unknown-linux-musl-v1.0.1.tgz
+      VITA_SHA256: 9639720105afc3b971fee874fe9b301978592eb1dcd18fa3093786bf6f3048d1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Get vita
+        run: |
+          curl -fsSL --retry 3 -o vita.tgz "$VITA_URL"
+          echo "$VITA_SHA256  vita.tgz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/vita"
+          tar -xzf vita.tgz -C "$RUNNER_TEMP/vita" --strip-components=1
+
+      - name: Test
+        run: make -j4 --output-sync=target FUZZ_SECONDS=60 VITA="$RUNNER_TEMP/vita/vita" test
+
+  package:
+    name: VPK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SDK_URL: https://github.com/vitasdk/autobuilds/releases/download/sdk-snapshot-20261220.1024.1/vitasdk-x86_64-linux-gnu-2026-12-20_22-00-28.tar.bz2
+      SDK_SHA256: 6852ccd08c3c95291370670f1d723f455283be5c8109ac16e57b31c0619f87fa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Get the VitaSDK
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sdk.tar.bz2" "$SDK_URL"
+          echo "$SDK_SHA256  $RUNNER_TEMP/sdk.tar.bz2" | sha256sum -c
+          tar -xjf "$RUNNER_TEMP/sdk.tar.bz2" -C "$RUNNER_TEMP"
+          echo "VITASDK=$RUNNER_TEMP/vitasdk" >>"$GITHUB_ENV"
+
+      - name: Build twice and compare
+        run: |
+          make -j4 vpk
+          make -j4 BUILD="$RUNNER_TEMP/again" vpk
+          cmp build/vita-setup.vpk "$RUNNER_TEMP/again/vita-setup.vpk"
+          sha256sum build/vita-setup.vpk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpk
+          path: build/vita-setup.vpk

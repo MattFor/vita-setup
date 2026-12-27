@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: GitHub release
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag against the version
+        run: |
+          v=$(sed -n 's/^VERSION := //p' Makefile)
+          [ "$v" = "${GITHUB_REF_NAME#v}" ] || { echo "::error file=Makefile::Makefile says $v, the tag says $GITHUB_REF_NAME"; exit 1; }
+
+      - name: Release notes from the changelog
+        run: |
+          awk -v v="## [${GITHUB_REF_NAME#v}]" 'index($0, v) == 1 {p = 1; next} /^## \[/ {p = 0} p' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error file=CHANGELOG.md::nothing under ## [${GITHUB_REF_NAME#v}]"; exit 1; }
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vpk
+          path: dist
+
+      - name: Add the source of vitastream
+        # GPL-3.0, section 6: the source goes with the program.
+        run: |
+          IFS=$'\t' read -r version source < <(jq -r '.vitastream | [.version, .source] | @tsv' plugins.lock.json)
+          curl -fsSL --retry 3 -o "dist/vitastream-$version-source.tar.gz" "${source/\/tree\//\/archive\/}.tar.gz"
+          cd dist
+          grep -q '/LICENSE$' < <(tar -tzf "vitastream-$version-source.tar.gz")
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/vita-setup.vpk
+
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          body_path: notes.md
+          files: dist/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
