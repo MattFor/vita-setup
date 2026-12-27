@@ -95,10 +95,10 @@ static void on_show( void* ctx )
 static void begin( void )
 {
 	sim.dead    = false;
-	sim.changes = sim.cut_at = sim.fail_at = 0;
-	fs                                     = sim_fs( &sim );
-	app                                    = ( struct app ){ .cross_is_yes = true, .show = on_show };
-	app.setup.fs                           = &fs;
+	sim.changes = sim.cut_at = sim.fail_at = sim.syncs = sim.fail_sync = 0;
+	fs                                                                 = sim_fs( &sim );
+	app                                                                = ( struct app ){ .cross_is_yes = true, .show = on_show };
+	app.setup.fs                                                       = &fs;
 	strcpy( app.setup.stamp, "2026-12-27-023405" );
 	app_start( &app );
 }
@@ -188,7 +188,8 @@ int main( int argc, char** argv )
 	work_name = "3-install";
 	press( KEY_YES, SCREEN_END, "install" );
 	save( "4-restart" );
-	expect( says( "Restart now" ) && says( "SD2Vita" ) && says( "internal storage" ), "the way back with L held" );
+	expect( says( "Restart now" ) && says( "a line of config.txt mounts, such as SD2Vita" ) && says( "internal storage" ), "the way back with L held" );
+	expect( !says( "did not confirm" ), "no word of a sync that works" );
 	expect( app_key( &app, KEY_YES ) == WISH_RESTART && app_key( &app, KEY_NO ) == WISH_CLOSE, "restart" );
 
 	begin();
@@ -237,7 +238,7 @@ int main( int argc, char** argv )
 	press( KEY_YES, SCREEN_END, "undone after the fault" );
 
 	danger( HARM_READ, "cannot be read now", false, "unreadable" );
-	danger( HARM_EMPTY, "neither the file of before nor the new one", false, "empty" );
+	danger( HARM_EMPTY, "config.txt is empty now", false, "empty" );
 	danger( HARM_BYTES, "neither the file of before nor the new one", false, "damaged" );
 	danger( HARM_SECTOR, "neither the file of before nor the new one", true, "damaged-undo" );
 	danger( HARM_GONE, "There is no config.txt now", true, "gone-undo" );
@@ -260,10 +261,54 @@ int main( int argc, char** argv )
 	expect( app.screen == SCREEN_REFUSED && says( "Do not restart the console" ) && says( "config-DATE-TIME.txt" ) && !says( "Undo the last" ), "a note that cannot be read" );
 	sim.unreadable = NULL;
 	console( usual );
+	press( KEY_YES, SCREEN_NOTES, "warnings before a damaged note" );
+	press( KEY_YES, SCREEN_END, "install before a damaged note" );
+	sim_find( &sim, "ur0:tai/vita-setup-1.txt" )->data[30] = 'Z';
+	begin();
+	save( "0-note-damaged" );
+	expect( app.screen == SCREEN_REFUSED && says( "ur0:tai/vita-setup-1.txt is damaged" ) && says( "rename vita-setup-1.txt" ), "the way out with a damaged note" );
+	sim_remove( &sim, "ur0:tai/vita-setup-1.txt" );
+	begin();
+	expect( app.screen == SCREEN_LOOK, "the app works again without that note" );
+	console( "" );
+	save( "0-config-empty-no-record" );
+	expect( app.screen == SCREEN_REFUSED && says( "Do not restart the console" ) && says( "config.txt is empty now" ), "an empty config.txt and no install on record" );
+	console( usual );
 	sim_remove( &sim, "ur0:tai/config.txt" );
 	begin();
 	save( "0-config-gone-no-record" );
 	expect( app.screen == SCREEN_REFUSED && says( "Do not restart the console" ) && says( "ur0:tai: rename a good copy" ), "no config.txt and no install on record" );
+
+	// No sync works: the install and the undo go through, and the last screen has a note.
+	console( usual );
+	sim.no_sync = true;
+	begin();
+	press( KEY_YES, SCREEN_NOTES, "warnings without a sync" );
+	press( KEY_YES, SCREEN_END, "install without a sync" );
+	save( "4-restart-no-sync" );
+	expect( says( "did not confirm" ), "the note after the install" );
+	begin();
+	press( KEY_UNDO, SCREEN_UNDO, "undo without a sync" );
+	press( KEY_YES, SCREEN_END, "undone without a sync" );
+	save( "7-undone-no-sync" );
+	expect( says( "did not confirm" ), "the note after the undo" );
+
+	// The last step of an undo fails: the record is gone, the backup is not.
+	bool seen = false;
+	for ( int step = 2; !seen; step++ )
+	{
+		console( usual );
+		press( KEY_YES, SCREEN_NOTES, "warnings before the last step" );
+		press( KEY_YES, SCREEN_END, "install before the last step" );
+		begin();
+		press( KEY_UNDO, SCREEN_UNDO, "undo before the last step" );
+		sim.syncs     = 0;
+		sim.fail_sync = step;
+		press( KEY_YES, SCREEN_FAILED, "the undo stops at a sync" );
+		seen = app.setup.phase == PHASE_NONE;
+	}
+	save( "9-stopped-last-step" );
+	expect( sim_find( &sim, "ur0:tai/" BACKUP ) && !says( "nothing of this run is left" ) && says( "backup" ), "the backup is named" );
 
 	// The older plugin of before is gone, so the new one stays.
 	console( usual );

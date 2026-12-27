@@ -217,12 +217,13 @@ int main( void )
 		fresh( call, other );
 		CHECK( ( fs->read( NULL, FILE_A, 0, text, 5 ) == FS_ERROR ) == ( call == OPEN || call == SEEK || call == READ ) );
 		CHECK( ( fs->write( NULL, FILE_A, 0, "xyz", 3 ) == FS_ERROR ) == ( call >= OPEN && call <= CLOSE && call != READ ) );
-		CHECK( ( fs->resize( NULL, FILE_A, 3 ) == FS_ERROR ) == ( call == SIZE || call == SYNC ) );
+		CHECK( ( fs->resize( NULL, FILE_A, 3 ) == FS_ERROR ) == ( call == SIZE ) );
+		CHECK( ( fs->sync( NULL ) == FS_ERROR ) == ( call == SYNC ) );
 		// A name whose state is not known counts as taken.
-		CHECK( fs->rename( NULL, FILE_A, FILE_B ) == ( call == STAT ? FS_EXISTS : call == SYNC || call == RENAME ? FS_ERROR
-		                                                                                                         : 0 ) );
+		CHECK( fs->rename( NULL, FILE_A, FILE_B ) == ( call == STAT ? FS_EXISTS : call == RENAME ? FS_ERROR
+		                                                                                         : 0 ) );
 		fresh( call, other );
-		CHECK( ( fs->remove( NULL, FILE_A ) == FS_ERROR ) == ( call == REMOVE || call == SYNC ) );
+		CHECK( ( fs->remove( NULL, FILE_A ) == FS_ERROR ) == ( call == REMOVE ) );
 		CHECK( ( fs->space( NULL ) == -1 ) == ( call == SPACE ) );
 		CHECK( opened == 0 );
 	}

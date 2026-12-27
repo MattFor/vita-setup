@@ -44,7 +44,9 @@ there after an undo.
 An undo goes the other way: `config.txt` first, then the files, then the record. It removes a new plugin only when the
 older version is still there as it was. Otherwise the new plugin stays, and the last screen says so.
 
-Each step counts only when the storage confirms it. After the last step the app reads everything again, and the screen
+Each step counts only when the storage confirms it. Each written file is synced, closed and read back. After a rename, a
+removal or a new length the app also syncs `ur0:`. It tries that sync once before the first write. If the console refuses
+it even then, the install goes on, as VitaShell and HENkaku do without any sync, and the last screen has a note. After the last step the app reads everything again, and the screen
 shows what it read. When `config.txt` is then neither the file of before nor the new one, or cannot be read, the screen
 says not to restart and names the backup. The record stays, so the next start of the app shows the same.
 
@@ -64,7 +66,7 @@ that write.
 
 ## When the app refuses
 
-- `ur0:tai/config.txt` is missing.
+- `ur0:tai/config.txt` is missing or empty.
 - `ux0:tai/config.txt` exists. taiHEN then reads only that file.
 - The text of `config.txt` is not clear: no section, a line with 256 bytes or more, a zero byte, a byte order mark, a
   section name that is not UTF-8, or more than 1 MiB.
@@ -76,7 +78,8 @@ that write.
   it is an older version. Such a file stays. It does not hinder a choice that changes nothing.
 - The free space is too small, or a file with the name of a copy is in the way.
 - Nine installs are on record. The last one has to be undone first.
-- `vita-setup-N.txt` cannot be read, is damaged, or is not from this app.
+- `vita-setup-N.txt` cannot be read, is damaged, or is not from this app. Once `config.txt` has been checked, that file
+  can get another name, and the app works again.
 - Unsafe homebrew is off.
 - A file changed while the app ran.
 

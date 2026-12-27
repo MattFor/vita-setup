@@ -84,14 +84,22 @@ static int write( struct setup* s, const char* path, uint32_t at, const void* fr
 	return allowed( path, false ) ? s->fs->write( s->fs->ctx, path, at, from, len ) : FS_ERROR;
 }
 
+// Brings a change of the folder to the storage. A console that fails at the first try, before anything is written, gets
+// the install all the same: VitaShell and HENkaku never do this sync, and each written file is synced and read back.
+static int settle( struct setup* s, int got )
+{
+	int synced = got < 0 ? got : s->fs->sync( s->fs->ctx );
+	return synced < 0 && !s->no_sync ? synced : got;
+}
+
 static int move( struct setup* s, const char* from, const char* to )
 {
-	return allowed( from, true ) && allowed( to, true ) ? s->fs->rename( s->fs->ctx, from, to ) : FS_ERROR;
+	return allowed( from, true ) && allowed( to, true ) ? settle( s, s->fs->rename( s->fs->ctx, from, to ) ) : FS_ERROR;
 }
 
 static int drop( struct setup* s, const char* path )
 {
-	int got = allowed( path, true ) ? s->fs->remove( s->fs->ctx, path ) : FS_ERROR;
+	int got = allowed( path, true ) ? settle( s, s->fs->remove( s->fs->ctx, path ) ) : FS_ERROR;
 	return got == FS_MISSING ? 0 : got;
 }
 
@@ -240,13 +248,19 @@ static bool put_config( struct setup* s, const char* want, int len )
 	{
 		return fail( s, "config.txt could not be read: %s.", meaning( now ) );
 	}
-	int at = 0, end = now > len ? now : len;
+	int at = 0;
 	while ( at < now && at < len && text[at] == want[at] )
 	{
 		at++;
 	}
-	int shorter = now > len && at == len ? s->fs->resize( s->fs->ctx, CONFIG, len ) : FS_ERROR;
-	if ( shorter < 0 && at < end )
+	if ( now > len && at == len )
+	{
+		// The length counts, not the answer: a console may say yes and leave the file as it is.
+		s->fs->resize( s->fs->ctx, CONFIG, len );
+		now = load( s, CONFIG, text, sizeof( text ) );
+	}
+	int end = now > len ? now : len;
+	if ( now >= 0 && at < end )
 	{
 		memcpy( text, want, len );
 		memset( text + len, '\n', end - len );
@@ -259,6 +273,11 @@ static bool put_config( struct setup* s, const char* want, int len )
 		{
 			s->fs->resize( s->fs->ctx, CONFIG, len );
 		}
+	}
+	int synced = settle( s, 0 );
+	if ( synced < 0 )
+	{
+		return fail( s, "config.txt could not be written: %s.", meaning( synced ) );
 	}
 	now = load( s, CONFIG, text, sizeof( text ) );
 	return ( now >= 0 && holds( text, now, want, len ) ) || fail( s, "config.txt does not read back as written." );
@@ -337,7 +356,8 @@ static bool parse_record( const char* text, int len, struct record* r )
 	{
 		*r = ( struct record ){ .number = r->number };
 	}
-	return !( r->ready && strange );
+	// A cut write ends in the middle of a line. A whole line that is wrong is damage.
+	return !strange;
 }
 
 static bool write_record( struct setup* s, const struct record* r )
@@ -399,6 +419,10 @@ static enum config_state compare_config( struct setup* s, int got )
 	{
 		return got == FS_MISSING ? CONFIG_GONE : CONFIG_UNREADABLE;
 	}
+	if ( got == 0 )
+	{
+		return CONFIG_EMPTY;
+	}
 	hash_text( s->config, s->config_len, hash );
 	if ( !*s->last.backup || strcmp( hash, s->last.old_config ) == 0 || ( s->before_len >= 0 && holds( s->config, s->config_len, s->before, s->before_len ) ) )
 	{
@@ -433,7 +457,7 @@ static void look_at_record( struct setup* s )
 		}
 		if ( len == sizeof( text ) || !parse_record( text, len, &s->last ) )
 		{
-			s->last  = ( struct record ){ 0 };
+			s->last  = ( struct record ){ .number = number };
 			s->phase = PHASE_UNKNOWN;
 			snprintf( s->refuse, sizeof( s->refuse ), "%s is damaged, or not from this app. Such a file says what the last install changed.", record_path( number ).text );
 			return;
@@ -476,6 +500,7 @@ void setup_look( struct setup* s )
 	char byte;
 	int  got = load( s, CONFIG, s->config, sizeof( s->config ) ), first = load( s, FIRST_CONFIG, &byte, 1 );
 	s->refuse[0]  = 0;
+	s->no_sync    = s->fs->sync( s->fs->ctx ) < 0;
 	s->space      = s->fs->space( s->fs->ctx );
 	s->config_len = got < 0 ? 0 : got;
 	config_look( s->config, s->config_len, &s->facts );
@@ -487,7 +512,7 @@ void setup_look( struct setup* s )
 		look_at_part( s, i );
 		s->can_finish &= !*s->last.file[i].hash || strcmp( s->last.file[i].hash, pins[i].hash ) == 0;
 	}
-	bool bad  = s->config_state >= CONFIG_GONE || ( s->config_state == CONFIG_OTHER && ( s->phase != PHASE_DONE || s->facts.unclear ) );
+	bool bad  = s->config_state >= CONFIG_EMPTY || ( s->config_state == CONFIG_OTHER && ( s->phase != PHASE_DONE || s->facts.unclear ) );
 	s->danger = s->phase == PHASE_UNKNOWN || ( bad && ( first == FS_MISSING || s->phase != PHASE_NONE ) );
 	if ( *s->refuse )
 	{
@@ -500,6 +525,10 @@ void setup_look( struct setup* s )
 	else if ( got < 0 )
 	{
 		snprintf( s->refuse, sizeof( s->refuse ), got == FS_MISSING ? "There is no " CONFIG "." : CONFIG " could not be read." );
+	}
+	else if ( got == 0 )
+	{
+		snprintf( s->refuse, sizeof( s->refuse ), CONFIG " is empty." );
 	}
 	else if ( s->facts.unclear )
 	{
@@ -903,7 +932,7 @@ bool setup_undo( struct setup* s, bool even_if_changed )
 	if ( *r->backup && s->before_len >= 0 )
 	{
 		tell( s, "Put back", "config.txt" );
-		if ( s->config_state == CONFIG_OTHER && s->config_len )
+		if ( s->config_state == CONFIG_OTHER )
 		{
 			for ( int i = 0; i < 100; i++ )
 			{

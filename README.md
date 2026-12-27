@@ -51,8 +51,8 @@ installs the plugins and offers a restart. The plugins load at the next start of
 trusted network.
 
 If the console does not start as usual: hold L while it starts. Then no plugin loads, and Vita Setup can undo the
-install. A card that a plugin mounts, such as SD2Vita, is absent then, with every app on it: that needs a VitaShell on
-the official memory card or the internal storage. All ways back: [docs/rescue.md](docs/rescue.md).
+install. A card that a line of `config.txt` mounts, such as SD2Vita with StorageMgr, is absent then, with every app on
+it: that needs a VitaShell on the official memory card or the internal storage. All ways back: [docs/rescue.md](docs/rescue.md).
 
 Each step, each file and each reason to refuse: [docs/how-it-works.md](docs/how-it-works.md).
 

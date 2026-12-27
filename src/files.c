@@ -80,31 +80,34 @@ static int fs_write( void* ctx, const char* path, uint32_t at, const void* from,
 	return put( path, 0, at, from, len );
 }
 
-// Brings a change of the folder to the storage.
-static int settle( int got )
+static int answer( int got )
 {
-	int synced = sceIoSync( "ur0:", 0 );
-	return got < 0 ? meaning( got ) : synced < 0 ? meaning( synced )
-	                                             : 0;
+	return got < 0 ? meaning( got ) : 0;
+}
+
+static int fs_sync( void* ctx )
+{
+	( void )ctx;
+	return answer( sceIoSync( "ur0:", 0 ) );
 }
 
 static int fs_resize( void* ctx, const char* path, uint32_t len )
 {
 	( void )ctx;
 	SceIoStat stat = { .st_size = len };
-	return settle( sceIoChstat( path, &stat, SCE_CST_SIZE ) );
+	return answer( sceIoChstat( path, &stat, SCE_CST_SIZE ) );
 }
 
 static int fs_rename( void* ctx, const char* from, const char* to )
 {
 	( void )ctx;
-	return is_there( to ) ? FS_EXISTS : settle( sceIoRename( from, to ) );
+	return is_there( to ) ? FS_EXISTS : answer( sceIoRename( from, to ) );
 }
 
 static int fs_remove( void* ctx, const char* path )
 {
 	( void )ctx;
-	return settle( sceIoRemove( path ) );
+	return answer( sceIoRemove( path ) );
 }
 
 static int64_t fs_space( void* ctx )
@@ -114,4 +117,4 @@ static int64_t fs_space( void* ctx )
 	return sceIoDevctl( "ur0:", DEVICE_INFO, NULL, 0, &info, sizeof( info ) ) < 0 ? -1 : info.free_size;
 }
 
-const struct fs console_files = { NULL, fs_read, fs_create, fs_write, fs_resize, fs_rename, fs_remove, fs_space };
+const struct fs console_files = { NULL, fs_read, fs_create, fs_write, fs_resize, fs_rename, fs_remove, fs_sync, fs_space };

@@ -11,7 +11,8 @@ enum
 	FS_ERROR   = -4,
 };
 
-// Each call opens and closes the file, and what it wrote is on the storage when it returns.
+// Each call opens and closes the file. What `create` and `write` wrote is on the storage when they return. `sync` brings
+// the changes of the folder there too.
 struct fs
 {
 	void* ctx;
@@ -21,6 +22,7 @@ struct fs
 	int ( *resize )( void* ctx, const char* path, uint32_t len );
 	int ( *rename )( void* ctx, const char* from, const char* to ); // refuses a name that exists
 	int ( *remove )( void* ctx, const char* path );
+	int ( *sync )( void* ctx );
 	int64_t ( *space )( void* ctx ); // free bytes of ur0:
 };
 
@@ -84,6 +86,7 @@ enum config_state
 	CONFIG_PART,   // every line of before, and a part of the new ones
 	CONFIG_NEW,
 	CONFIG_OTHER, // none of these: something else changed it, or it is damaged
+	CONFIG_EMPTY, // no byte in it: for taiHEN as bad as no file
 	CONFIG_GONE,
 	CONFIG_UNREADABLE,
 };
@@ -110,7 +113,8 @@ struct setup
 	struct record     last;
 	enum phase        phase;
 	enum config_state config_state;
-	bool              danger; // config.txt may be damaged, so the next start of the console may fail
+	bool              no_sync; // the console does not confirm a sync
+	bool              danger;  // config.txt may be damaged, so the next start of the console may fail
 	bool              can_finish;
 	char              before[CONFIG_ROOM]; // config.txt before the last install, from the backup
 	int               before_len;          // -1: the backup is gone or was changed

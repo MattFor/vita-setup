@@ -34,11 +34,25 @@ with VitaShell on it is then needed before the install.
 4. Rename the backup to `config.txt`. The screen names it: `config-DATE-TIME.txt`.
 5. Open `config.txt` and see whether every line of before is there. Then restart.
 
+## The app says that vita-setup-N.txt is damaged
+
+That file says what the last install changed. Without it the app cannot undo that install, and it changes nothing.
+
+1. In VitaShell, open `ur0:tai/config.txt` and see whether every line of before is there. If not, put the backup back as
+   above.
+2. Rename the `vita-setup-N.txt` that the screen names to `setup-bad.txt`.
+3. Start Vita Setup again.
+
+The plugins of that install stay. By hand: see [Everything by hand](#everything-by-hand).
+
 ## config.txt is missing or empty
 
-- Missing: a normal start can stop in the middle. Hold L at the start, because taiHEN then does not look for the file.
-  In VitaShell, rename the newest `config-DATE-TIME.txt` in `ur0:tai` to `config.txt`.
-- Empty: the console starts, but no plugin loads. Rename the empty file to `config-bad.txt`, then do the same.
+A normal start can stop in the middle. A file with 0 bytes is as bad as no file, because taiHEN cannot load it.
+
+1. Hold L at the start. taiHEN then does not look for the file.
+2. In VitaShell, open `ur0:tai`. If there is an empty `config.txt`, rename it to `config-bad.txt`.
+3. Rename the newest `config-DATE-TIME.txt` to `config.txt`.
+4. Restart without L.
 
 When an install of this app is on record, its "Undo" writes a missing or empty `config.txt` again.
 

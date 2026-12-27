@@ -52,7 +52,9 @@ struct sim
 	enum cut        cut;
 	int             fail_at;          // the number of the call that fails, or 0
 	int             reads, fail_read; // the number of the read that fails, or 0
-	bool            no_resize;        // a console that does not shorten files
+	int             no_resize;        // 1: a console that refuses to shorten files, 2: one that says yes and does nothing
+	int             syncs, fail_sync; // the number of the sync that fails, or 0
+	bool            no_sync;          // a console on which each sync fails
 	bool            dead;
 	enum harm       harm;
 	const char*     unreadable; // the path of a file that cannot be read
@@ -254,7 +256,7 @@ static int sim_resize( void* ctx, const char* path, uint32_t len )
 	struct sim_file* file = sim_find( sim, path );
 	if ( !sim_goes( sim, &last ) || sim->no_resize || !file || len > file->len )
 	{
-		return FS_ERROR;
+		return !sim->dead && sim->no_resize == 2 ? 0 : FS_ERROR;
 	}
 	sim->space += file->len - len;
 	file->len       = len;
@@ -309,7 +311,13 @@ static int64_t sim_space( void* ctx )
 	return sim->shown ? sim->shown : sim->space;
 }
 
+static int sim_sync( void* ctx )
+{
+	struct sim* sim = ctx;
+	return sim->dead || sim->no_sync || ++sim->syncs == sim->fail_sync ? FS_ERROR : 0;
+}
+
 static struct fs sim_fs( struct sim* sim )
 {
-	return ( struct fs ){ sim, sim_read, sim_create, sim_write, sim_resize, sim_rename, sim_remove, sim_space };
+	return ( struct fs ){ sim, sim_read, sim_create, sim_write, sim_resize, sim_rename, sim_remove, sim_sync, sim_space };
 }

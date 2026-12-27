@@ -52,8 +52,8 @@ static void start( struct sim* sim )
 	static struct fs fs;
 	fs           = sim_fs( sim );
 	sim->dead    = false;
-	sim->changes = sim->cut_at = sim->fail_at = sim->reads = sim->fail_read = 0;
-	s.fs                                                                    = &fs;
+	sim->changes = sim->cut_at = sim->fail_at = sim->reads = sim->fail_read = sim->syncs = sim->fail_sync = 0;
+	s.fs                                                                                                  = &fs;
 	strcpy( s.stamp, "2026-12-27-023405" );
 	setup_look( &s );
 }
@@ -285,26 +285,31 @@ static void fail_everywhere( const struct story* story, struct sim* from, enum a
 	static struct sim sim, spare;
 	char              outer[200];
 	strcpy( outer, at );
-	for ( int kind = 0; kind < 2; kind++ )
+	static const char* const kinds[] = { "change", "read", "sync" };
+	for ( int kind = 0; kind < 3; kind++ )
 	{
 		for ( int step = 1;; step++ )
 		{
 			sim_copy( &sim, from );
 			start( &sim );
-			sim.reads                                 = 0;
-			*( kind ? &sim.fail_read : &sim.fail_at ) = step;
-			snprintf( at, sizeof( at ), "%.120s; act %d, %s %d fails", outer, what, kind ? "read" : "change", step );
+			sim.reads = sim.syncs                                 = 0;
+			*( kind == 2 ? &sim.fail_sync : kind ? &sim.fail_read
+			                                     : &sim.fail_at ) = step;
+			snprintf( at, sizeof( at ), "%.120s; act %d, %s %d fails", outer, what, kinds[kind], step );
 			s.why[0] = 0;
 			setup_plan( &s, story->stream );
 			bool whole = what == UNDO ? setup_undo( &s, false ) : !*s.blocked && setup_install( &s );
-			if ( ( kind ? sim.reads : sim.changes ) < step )
+			if ( ( kind == 2 ? sim.syncs : kind ? sim.reads
+			                                    : sim.changes ) < step )
 			{
 				CHECK( whole );
 				break;
 			}
 			failures++;
 			CHECK( whole || *s.why || *s.blocked );
-			sim.fail_at = sim.fail_read = 0;
+			// The first sync is a try. A later one that fails is a failed step.
+			CHECK( kind < 2 || whole == ( step == 1 ) );
+			sim.fail_at = sim.fail_read = sim.fail_sync = 0;
 			check_start( &sim, old, first );
 			if ( whole )
 			{
@@ -447,14 +452,24 @@ static void tell_story( const struct story* story )
 	CHECK( !*s.why );
 
 	// A console that does not shorten files keeps empty lines, and the app knows them.
-	sim_copy( &sim, &done );
-	sim.no_resize = true;
+	for ( int way = 1; way <= 2; way++ )
+	{
+		sim_copy( &sim, &done );
+		sim.no_resize = way;
+		start( &sim );
+		CHECK( setup_undo( &s, false ) );
+		check_start( &sim, old, &first );
+		start( &sim );
+		setup_plan( &s, story->stream );
+		CHECK( !*s.refuse && !*s.blocked && s.changes );
+	}
+
+	// A console on which no sync works gets the whole install and the whole undo.
+	sim_copy( &sim, &first );
+	sim.no_sync = true;
 	start( &sim );
-	CHECK( setup_undo( &s, false ) );
-	check_start( &sim, old, &first );
-	start( &sim );
-	setup_plan( &s, story->stream );
-	CHECK( !*s.refuse && !*s.blocked && s.changes );
+	CHECK( s.no_sync && install( &sim, story->stream ) && equal( &sim, &done ) );
+	CHECK( setup_undo( &s, false ) && equal( &sim, &first ) && is( &sim, CONFIG, old ) );
 
 	cut_everywhere( story, &first, INSTALL, &first, &done, old, 0 );
 	cut_everywhere( story, &done, UNDO, &first, &done, old, 0 );
@@ -565,6 +580,16 @@ static void older_plugin_gone( void )
 		CHECK( is( &sim, FILE_USER, "new user\n" ) && is( &sim, FILE_KERNEL, "old kernel\n" ) );
 		CHECK( !sim_find( &sim, "ur0:tai/vita-setup-1.txt" ) );
 	}
+	// One other byte in the record of a complete install must never look like an install that changed nothing.
+	struct sim_file* record = sim_find( &done, "ur0:tai/vita-setup-1.txt" );
+	for ( uint32_t i = 0; i < record->len; i++ )
+	{
+		snprintf( at, sizeof( at ), "byte %u of the record is another", i );
+		sim_copy( &sim, &done );
+		sim_find( &sim, "ur0:tai/vita-setup-1.txt" )->data[i] ^= 1;
+		start( &sim );
+		CHECK( i < record->len - strlen( "\n\ndone\n" ) ? s.phase == PHASE_UNKNOWN && s.danger : s.phase != PHASE_NONE && s.phase != PHASE_EMPTY );
+	}
 	const char* const paths[] = { FILE_USER ".old-1", FILE_USER, "ur0:tai/vita-setup-1.txt" };
 	for ( int i = 0; i < 3; i++ )
 	{
@@ -613,7 +638,8 @@ static void refusals( void )
 	signed_record( other_backup, sizeof( other_backup ), "vita-setup 1\nbackup config-1/../boot_config.txt 0 0\n" );
 	const struct refusal list[] = {
 		{ usual, "ux0:tai/config.txt", "*main\n", false, "taiHEN reads ux0:tai/config.txt" },
-		{ "", NULL, NULL, false, "it has no section" },
+		{ "", NULL, NULL, false, "config.txt is empty" },
+		{ "\n", NULL, NULL, false, "it has no section" },
 		{ "\xEF\xBB\xBF*KERNEL\nur0:tai/a.skprx\n", NULL, NULL, false, "byte order mark" },
 		{ long_line, NULL, NULL, false, "256 bytes or more (line 2)" },
 		{ "*KERNEL\nur0:tai/a.skprx\n*!main\nur0:tai/henkaku.suprx\n", NULL, NULL, false, "*!" },
@@ -701,6 +727,11 @@ static void refusals( void )
 	sim.unreadable = CONFIG;
 	start( &sim );
 	CHECK( s.danger && s.phase == PHASE_NONE && strstr( s.refuse, "could not be read" ) );
+
+	strcpy( at, "empty config.txt, no install on record" );
+	console( &sim, "" );
+	start( &sim );
+	CHECK( s.danger && s.phase == PHASE_NONE && s.config_state == CONFIG_EMPTY );
 
 	strcpy( at, "no config.txt" );
 	console( &sim, usual );
@@ -826,7 +857,8 @@ static void random_consoles( int seconds )
 		{
 			sim_text( &sim, "ux0:data/vitacompanion.suprx", versions[rand() % 2 ? 1 : 4] );
 		}
-		sim.no_resize = rand() % 5 == 0;
+		sim.no_resize = rand() % 5 ? 0 : 1 + rand() % 2;
+		sim.no_sync   = rand() % 5 == 0;
 		sim_copy( &first, &sim );
 		start( &sim );
 		bool stream = rand() % 2;

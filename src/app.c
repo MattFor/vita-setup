@@ -398,6 +398,7 @@ static void draw_danger( const struct app* app, uint32_t* to, int y )
 {
 	static const char* const now[] = {
 		[CONFIG_OTHER]      = "config.txt is neither the file of before nor the new one. It may be damaged, and then the next start can fail.",
+		[CONFIG_EMPTY]      = "config.txt is empty now, and with an empty file the next start can fail.",
 		[CONFIG_GONE]       = "There is no config.txt now. Without it, the next start can fail.",
 		[CONFIG_UNREADABLE] = "config.txt cannot be read now. It may be damaged, and then the next start can fail.",
 	};
@@ -416,7 +417,11 @@ static void draw_danger( const struct app* app, uint32_t* to, int y )
 	}
 	else
 	{
-		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "%s a good copy to config.txt. The copies of this app have a date in the name: config-DATE-TIME.txt.", s->config_state == CONFIG_GONE ? "In VitaShell, in the folder ur0:tai: rename" : "In VitaShell, open ur0:tai/config.txt. If a line of before is not there, rename the file to config-bad.txt, then rename" );
+		y = say( to, TEXT_X, y, TEXT_W, BODY, DIM, "%s a good copy to config.txt. The copies of this app have a date in the name: config-DATE-TIME.txt.", s->config_state == CONFIG_GONE ? "In VitaShell, in the folder ur0:tai: rename" : "In VitaShell, open ur0:tai/config.txt. If a line of before is not there, rename the file to config-bad.txt, then rename" );
+	}
+	if ( s->phase == PHASE_UNKNOWN )
+	{
+		say( to, TEXT_X, y + 8, TEXT_W, BODY, SILK, "When config.txt is right, rename vita-setup-%d.txt to setup-bad.txt. Then this app works again.", s->last.number );
 	}
 }
 
@@ -569,6 +574,7 @@ static void draw_undo( const struct app* app, uint32_t* to )
 		[CONFIG_BEFORE]     = "config.txt is the file of before.",
 		[CONFIG_PART]       = "config.txt has every line of before, and a part of the new ones.",
 		[CONFIG_NEW]        = "config.txt is as the install left it.",
+		[CONFIG_EMPTY]      = "config.txt is empty now.",
 		[CONFIG_GONE]       = "There is no config.txt now.",
 		[CONFIG_UNREADABLE] = "config.txt cannot be read now.",
 	};
@@ -649,7 +655,7 @@ static void draw_failed( const struct app* app, uint32_t* to )
 	};
 	if ( s->phase == PHASE_NONE )
 	{
-		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "No install is on record, and nothing of this run is left in ur0:tai." );
+		say( to, TEXT_X, y, TEXT_W, BODY, DIM, app->undoing ? "No install is on record any more. Each backup of config.txt stays in ur0:tai." : "No install is on record. The app writes its record before anything else, so nothing was changed." );
 		return;
 	}
 	if ( *s->last.backup )
@@ -661,13 +667,14 @@ static void draw_failed( const struct app* app, uint32_t* to )
 
 static void draw_end( const struct app* app, uint32_t* to )
 {
-	const struct setup* s = &app->setup;
-	int                 y = BOARD + 24;
+	const struct setup* s    = &app->setup;
+	const char*         note = s->no_sync ? " The storage did not confirm every change: do not cut the power before the restart." : "";
+	int                 y    = BOARD + 24;
 	draw_text( to, TEXT_X, y, TEXT_W, TITLE, SILK, app->undoing ? "Undone" : "Installed" );
 	y += 56;
 	if ( app->undoing )
 	{
-		y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "config.txt is as before the install. The next start of the console uses it." );
+		y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "config.txt is as before the install. The next start of the console uses it.%s", note );
 		if ( *s->kept )
 		{
 			y = say( to, TEXT_X, y + 10, TEXT_W, BODY, DIM, "The changed file is kept as ur0:tai/%s.", s->kept );
@@ -678,11 +685,11 @@ static void draw_end( const struct app* app, uint32_t* to )
 		}
 		return;
 	}
-	y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "The plugins load at the next start of the console. Without Enso, the exploit has to run again after it." );
+	y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "The plugins load at the next start of the console. Without Enso, the exploit has to run again.%s", note );
 	y += 14;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "If the console does not start as usual" );
 	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Switch it off, then hold L while it starts, until the home screen is there. No plugin loads then. Start Vita Setup and press SELECT to undo." );
-	y = say( to, TEXT_X, y + 6, TEXT_W, BODY, SILK, "A card that a plugin mounts, such as SD2Vita, is absent with L held, and every app on it too. Then use a VitaShell on the official memory card or the internal storage." );
+	y = say( to, TEXT_X, y + 6, TEXT_W, BODY, SILK, "A card that a line of config.txt mounts, such as SD2Vita with StorageMgr, is absent then, with every app on it. That needs a VitaShell on the official memory card or the internal storage." );
 	if ( *s->last.backup )
 	{
 		say( to, TEXT_X, y + 6, TEXT_W, BODY, DIM, "By hand, in VitaShell: remove the new lines at the end of ur0:tai/config.txt. The file of before is %s.", s->last.backup );
