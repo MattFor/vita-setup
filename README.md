@@ -6,7 +6,7 @@
 
 Installs VitaCompanion and vitastream on a modded PlayStation Vita, with a backup and an undo.
 
-![Four screens of Vita Setup: the changes line by line, the two warnings, the end of an install, and the return after a cut](docs/images/showcase.png)
+![Four screens of Vita Setup: the changes line by line, the warnings, the end of an install, and the return after a cut](docs/images/showcase.png)
 
 The programs on [vita.mattfor.com](https://vita.mattfor.com) need these two plugins.
 
@@ -44,14 +44,15 @@ https://github.com/MattFor/vita-setup/releases/latest/download/vita-setup.vpk
 
 ## Usage
 
-The first screen shows what is on the console and what would change. After two warnings and a confirmation, the app
+The first screen shows what is on the console and what would change. After the warnings and a confirmation, the app
 installs the plugins and offers a restart. The plugins load at the next start of the console.
 
 **VitaCompanion has no password.** Anybody in the same network can read files and press buttons, so use it only in a
 trusted network.
 
 If the console does not start as usual: hold L while it starts. Then no plugin loads, and Vita Setup can undo the
-install. All ways back: [docs/rescue.md](docs/rescue.md).
+install. A card that a plugin mounts, such as SD2Vita, is absent then, with every app on it: that needs a VitaShell on
+the official memory card or the internal storage. All ways back: [docs/rescue.md](docs/rescue.md).
 
 Each step, each file and each reason to refuse: [docs/how-it-works.md](docs/how-it-works.md).
 

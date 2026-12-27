@@ -64,7 +64,7 @@ static void on_step( void* ctx, const char* verb, const char* name )
 static void look( struct app* app )
 {
 	setup_look( &app->setup );
-	setup_plan( &app->setup, app->stream );
+	setup_plan( &app->setup, app->setup.stream );
 	enum phase phase = app->setup.phase;
 	app->screen      = phase == PHASE_EMPTY || phase == PHASE_CUT || phase == PHASE_UNDO ? SCREEN_CUT : *app->setup.refuse ? SCREEN_REFUSED
 	                                                                                                                       : SCREEN_LOOK;
@@ -82,43 +82,52 @@ void app_start( struct app* app )
 	look( app );
 }
 
+static bool can_undo( const struct app* app )
+{
+	return !app->refusal && app->setup.phase != PHASE_NONE && app->setup.phase != PHASE_UNKNOWN;
+}
+
 static void work( struct app* app, bool ( *what )( struct setup* ), bool undoing )
 {
-	app->screen  = SCREEN_WORK;
-	app->undoing = undoing;
-	app->logged  = 0;
-	bool whole   = what ? what( &app->setup ) : setup_undo( &app->setup, true );
-	char why[sizeof( app->setup.why )];
-	strcpy( why, app->setup.why );
-	setup_look( &app->setup );
-	strcpy( app->setup.why, why );
+	struct setup* s = &app->setup;
+	app->screen     = SCREEN_WORK;
+	app->undoing    = undoing;
+	app->logged     = 0;
+	bool whole      = what ? what( s ) : setup_undo( s, true );
+	setup_look( s );
+	// The end screen needs a second look at the storage that agrees.
+	bool right = undoing || s->config_state == ( *s->last.backup ? CONFIG_NEW : CONFIG_BEFORE );
+	s->danger |= !right && whole && s->config_state == CONFIG_OTHER;
+	if ( whole && ( !right || s->danger ) )
+	{
+		snprintf( s->why, sizeof( s->why ), "%s", *s->refuse ? s->refuse : "config.txt does not read back as written." );
+		whole = false;
+	}
 	app->screen = whole ? SCREEN_END : SCREEN_FAILED;
 }
 
 enum wish app_key( struct app* app, enum key key )
 {
-	struct setup* s        = &app->setup;
-	bool          can_undo = !app->refusal && s->phase != PHASE_NONE;
+	struct setup* s = &app->setup;
 	switch ( app->screen )
 	{
 		case SCREEN_LOOK:
 			if ( key == KEY_UP || key == KEY_DOWN )
 			{
-				app->stream = key == KEY_DOWN;
-				setup_plan( s, app->stream );
+				setup_plan( s, key == KEY_DOWN );
 			}
 			else if ( key == KEY_YES && s->changes && !*s->blocked )
 			{
 				app->undoing = false;
 				app->screen  = SCREEN_NOTES;
 			}
-			else if ( key == KEY_UNDO && can_undo )
+			else if ( key == KEY_UNDO && can_undo( app ) )
 			{
 				app->screen = SCREEN_UNDO;
 			}
 			break;
 		case SCREEN_REFUSED:
-			if ( key == KEY_UNDO && can_undo )
+			if ( key == KEY_UNDO && can_undo( app ) )
 			{
 				app->screen = SCREEN_UNDO;
 			}
@@ -167,7 +176,7 @@ enum wish app_key( struct app* app, enum key key )
 			}
 			break;
 		case SCREEN_FAILED:
-			if ( key == KEY_YES && can_undo )
+			if ( key == KEY_YES && can_undo( app ) )
 			{
 				app->screen = SCREEN_UNDO;
 			}
@@ -234,7 +243,7 @@ static void draw_buttons( const struct app* app, uint32_t* to, const char* yes, 
 	}
 }
 
-static const char* companion_state( const struct setup* s, enum part first, enum part last, char* line, int room )
+static const char* set_state( const struct setup* s, enum part first, enum part last, char* line, int room )
 {
 	const struct pin* pin     = &pins[first];
 	int               missing = 0, unlisted = 0, elsewhere = 0, off = 0;
@@ -258,7 +267,8 @@ static const char* companion_state( const struct setup* s, enum part first, enum
 	int all = last - first + 1;
 	if ( elsewhere && ( odd || !missing ) )
 	{
-		snprintf( line, room, "%s", s->facts.part[elsewhere - 1].path );
+		const char* version = s->part[elsewhere - 1].version;
+		snprintf( line, room, "%s from line %d", version ? version : "unknown", s->facts.part[elsewhere - 1].line );
 		return line;
 	}
 	if ( odd )
@@ -296,8 +306,8 @@ static void draw_look( const struct app* app, uint32_t* to )
 	draw_text( to, TEXT_X, y, 400, HEAD, SILK, "On this console" );
 	y += 36;
 	y = draw_row( to, y, "In use", SILK, "ur0:tai/config.txt" );
-	y = draw_row( to, y, "VitaCompanion", SILK, companion_state( s, COMPANION_KERNEL, COMPANION_USER, line, sizeof( line ) ) );
-	y = draw_row( to, y, "vitastream", SILK, companion_state( s, STREAM, STREAM, line, sizeof( line ) ) );
+	y = draw_row( to, y, "VitaCompanion", SILK, set_state( s, COMPANION_KERNEL, COMPANION_USER, line, sizeof( line ) ) );
+	y = draw_row( to, y, "vitastream", SILK, set_state( s, STREAM, STREAM, line, sizeof( line ) ) );
 	snprintf( line, sizeof( line ), s->facts.rival_line ? "loaded in line %d" : "not loaded", s->facts.rival_line );
 	y = draw_row( to, y, "udcd_uvc", SILK, line );
 	snprintf( line, sizeof( line ), s->space < 0 ? "unknown" : "%d MB", ( int )( s->space >> 20 ) );
@@ -313,7 +323,7 @@ static void draw_look( const struct app* app, uint32_t* to )
 	y                                = BOARD + 230;
 	for ( int i = 0; i < 2; i++ )
 	{
-		bool chosen = app->stream == i;
+		bool chosen = s->stream == i;
 		draw_box( to, TEXT_X, y, 400, 58, chosen ? RAISED : DEEP );
 		draw_box( to, TEXT_X, y, 4, 58, chosen ? GOLD : LINE );
 		draw_text( to, TEXT_X + 18, y + 3, 370, HEAD, chosen ? SILK : DIM, names[i] );
@@ -333,7 +343,7 @@ static void draw_look( const struct app* app, uint32_t* to )
 	}
 	if ( !s->changes )
 	{
-		say( to, right, y, right_w, BODY, SILK, "Every file is there and config.txt loads it." );
+		say( to, right, y, right_w, BODY, SILK, *s->note ? "%s It stays, because this app changes only files in ur0:tai that it knows." : "Every file is there and config.txt loads it.", s->note );
 		return;
 	}
 	bool files = false;
@@ -383,12 +393,44 @@ static void draw_look( const struct app* app, uint32_t* to )
 	}
 }
 
+// What to do before a restart, when config.txt may be damaged.
+static void draw_danger( const struct app* app, uint32_t* to, int y )
+{
+	static const char* const now[] = {
+		[CONFIG_OTHER]      = "config.txt is neither the file of before nor the new one. It may be damaged, and then the next start can fail.",
+		[CONFIG_GONE]       = "There is no config.txt now. Without it, the next start can fail.",
+		[CONFIG_UNREADABLE] = "config.txt cannot be read now. It may be damaged, and then the next start can fail.",
+	};
+	const struct setup* s     = &app->setup;
+	const char*         state = now[s->config_state] ? now[s->config_state] : "So the app cannot tell whether config.txt is whole. If it is damaged, the next start can fail.";
+	const char*         undo  = s->config_state == CONFIG_UNREADABLE ? " Undo works only when it can be read again." : " Undo writes the file of before again.";
+	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "Do not restart the console yet" );
+	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "%s%s", state, s->before_len < 0 ? "" : undo ) + 8;
+	if ( s->before_len >= 0 )
+	{
+		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "By hand, in VitaShell, in the folder ur0:tai: %srename %s to config.txt.", s->config_state == CONFIG_GONE ? "" : "rename config.txt to config-bad.txt, then ", s->last.backup );
+	}
+	else if ( *s->last.backup )
+	{
+		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "Its backup %s does not read back as written. In VitaShell, open both files in ur0:tai. The one with every line of before has to be config.txt.", s->last.backup );
+	}
+	else
+	{
+		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "%s a good copy to config.txt. The copies of this app have a date in the name: config-DATE-TIME.txt.", s->config_state == CONFIG_GONE ? "In VitaShell, in the folder ur0:tai: rename" : "In VitaShell, open ur0:tai/config.txt. If a line of before is not there, rename the file to config-bad.txt, then rename" );
+	}
+}
+
 static void draw_refused( const struct app* app, uint32_t* to )
 {
-	int y = BOARD + 24;
-	draw_text( to, TEXT_X, y, TEXT_W, TITLE, SILK, "Nothing was changed" );
+	int  y      = BOARD + 24;
+	bool danger = !app->refusal && app->setup.danger;
+	draw_text( to, TEXT_X, y, TEXT_W, TITLE, danger ? FAULT : SILK, danger ? "config.txt may need a repair" : "Nothing was changed" );
 	y = say( to, TEXT_X, y + 56, TEXT_W, BODY, SILK, "%s", app->refusal ? app->refusal : app->setup.refuse );
-	if ( !app->refusal )
+	if ( danger )
+	{
+		draw_danger( app, to, y + 14 );
+	}
+	else if ( !app->refusal )
 	{
 		say( to, TEXT_X, y + 14, TEXT_W, BODY, DIM, "This app does not repair the settings of taiHEN. It works again when the cause is gone." );
 	}
@@ -403,24 +445,34 @@ static void draw_cut( const struct app* app, uint32_t* to )
 	y += 56;
 	if ( s->phase == PHASE_EMPTY )
 	{
-		say( to, TEXT_X, y, TEXT_W, BODY, SILK, "It stopped before it changed anything. Only its own note is left, vita-setup-%d.txt.", r->number );
+		y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "Its note vita-setup-%d.txt is not complete. The app writes that note before it changes anything else.", r->number );
+		if ( s->danger )
+		{
+			draw_danger( app, to, y + 14 );
+		}
 		return;
 	}
-	y                  = say( to, TEXT_X, y, TEXT_W, BODY, SILK, s->phase == PHASE_UNDO ? "It stopped in the middle of an undo. The state now:" : "It stopped in the middle of an install. The state now:" ) + 10;
-	const char* config = !*r->backup || ( s->before_len >= 0 && s->config_len == s->before_len ) || s->before_len < 0 ? "the lines of before" : s->config_changed     ? "changed by something else"
-	                                                                                                                                  : s->config_len == s->after_len ? "has the new lines"
-	                                                                                                                                                                  : "the lines of before, and a part of the new ones";
+	y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, s->phase == PHASE_UNDO ? "It stopped in the middle of an undo." : "It stopped in the middle of an install." ) + 10;
+	if ( s->danger )
+	{
+		draw_danger( app, to, y );
+		return;
+	}
+	static const char* const config[] = { "the file of before", "every line of before, and a part of the new ones", "has the new lines" };
 	draw_text( to, TEXT_X, y, 280, BODY, DIM, "config.txt" );
-	draw_text( to, TEXT_X + 290, y, TEXT_W - 290, BODY, SILK, config );
+	draw_text( to, TEXT_X + 290, y, TEXT_W - 290, BODY, SILK, config[s->config_state] );
 	y += 28;
 	for ( int i = 0; i < PARTS; i++ )
 	{
 		if ( *r->file[i].hash )
 		{
-			bool new = strcmp( s->part[i].hash, r->file[i].hash ) == 0;
+			const char* hash = s->part[i].hash;
+			const char* file = s->part[i].state == PART_MISSING ? "not there" : s->part[i].state == PART_UNREADABLE ? "cannot be read"
+			                                                          : strcmp( hash, r->file[i].hash ) == 0        ? "copied and checked"
+			                                                          : strcmp( hash, r->file[i].before ) == 0      ? "the file of before"
+			                                                                                                        : "another file";
 			draw_text( to, TEXT_X, y, 280, BODY, DIM, part_name[i] );
-			draw_text( to, TEXT_X + 290, y, TEXT_W - 290, BODY, SILK, new ? "copied and checked" : s->part[i].state == PART_MISSING ? "not there yet"
-			                                                                                                                        : "the file of before" );
+			draw_text( to, TEXT_X + 290, y, TEXT_W - 290, BODY, SILK, file );
 			y += 28;
 		}
 	}
@@ -436,14 +488,20 @@ static void draw_cut( const struct app* app, uint32_t* to )
 
 static void draw_notes( const struct app* app, uint32_t* to )
 {
-	( void )app;
-	int y = BOARD + 20;
+	const struct config_facts* facts = &app->setup.facts;
+	int                        y     = BOARD + 20;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "VitaCompanion has no password" );
 	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Anybody in the same network can read, change and delete files, press buttons and restart the console. It belongs in a trusted network only." );
 	y += 16;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "It takes memory from the home screen" );
 	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Every plugin under *main does. With too many of them, the PIN screen stops working on some consoles. The way back is to hold L while the console starts: then no plugin loads." );
 	y += 16;
+	if ( facts->mount_line )
+	{
+		draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "With L held, a card is absent" );
+		say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Line %d of config.txt mounts it with %s. Its apps are absent then, and Vita Setup and VitaShell may be among them. The way back needs a VitaShell on the official memory card or the internal storage.", facts->mount_line, facts->mount );
+		return;
+	}
 	say( to, TEXT_X, y, TEXT_W, BODY, DIM, "The files are copied and checked first. Then config.txt gets a backup and its new lines. Nothing outside ur0:tai changes." );
 }
 
@@ -507,9 +565,16 @@ static void draw_undo( const struct app* app, uint32_t* to )
 		}
 	}
 	y += 8;
-	if ( !s->config_changed )
+	static const char* const config[] = {
+		[CONFIG_BEFORE]     = "config.txt is the file of before.",
+		[CONFIG_PART]       = "config.txt has every line of before, and a part of the new ones.",
+		[CONFIG_NEW]        = "config.txt is as the install left it.",
+		[CONFIG_GONE]       = "There is no config.txt now.",
+		[CONFIG_UNREADABLE] = "config.txt cannot be read now.",
+	};
+	if ( s->config_state != CONFIG_OTHER )
 	{
-		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "config.txt is as the install left it. A plugin file that changed since then stays." );
+		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "%s A plugin file that something else changed stays.", config[s->config_state] );
 		return;
 	}
 	if ( s->before_len < 0 )
@@ -520,7 +585,7 @@ static void draw_undo( const struct app* app, uint32_t* to )
 	static char gone[DIFF_LINES][100], back[DIFF_LINES][100];
 	int         lost  = app_only_in( s->config, s->config_len, s->after, s->after_len, gone );
 	int         found = app_only_in( s->before, s->before_len, s->config, s->config_len, back );
-	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "config.txt was changed after the install" );
+	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, s->phase == PHASE_DONE ? "config.txt was changed after the install" : "config.txt is neither the file of before nor the new one" );
 	y += 34;
 	const char* const heads[] = { "These lines go away", "These lines come back" };
 	for ( int side = 0; side < 2; side++ )
@@ -570,21 +635,39 @@ static void draw_failed( const struct app* app, uint32_t* to )
 	const struct setup* s = &app->setup;
 	int                 y = BOARD + 24;
 	draw_text( to, TEXT_X, y, TEXT_W, TITLE, FAULT, "Stopped" );
-	y                = say( to, TEXT_X, y + 56, TEXT_W, BODY, SILK, "%s", s->why );
-	const char* next = s->phase == PHASE_NONE ? "Nothing of this run is left on the console." : s->phase == PHASE_DONE ? "The install of before is as it was."
-	                                                                                                                   : "taiHEN still loads every line of before. Undo puts everything back. The next start of this app offers it again.";
-	say( to, TEXT_X, y + 14, TEXT_W, BODY, DIM, "%s", next );
+	y = say( to, TEXT_X, y + 56, TEXT_W, BODY, SILK, "%s", s->why ) + 14;
+	if ( s->danger )
+	{
+		draw_danger( app, to, y );
+		return;
+	}
+	static const char* const config[] = {
+		[CONFIG_BEFORE] = "config.txt was read again: it is the file of before.",
+		[CONFIG_PART]   = "config.txt was read again: it has every line of before, and a part of the new ones.",
+		[CONFIG_NEW]    = "config.txt was read again: it has the new lines.",
+		[CONFIG_OTHER]  = "config.txt was read again: something else changed it after the last install.",
+	};
+	if ( s->phase == PHASE_NONE )
+	{
+		say( to, TEXT_X, y, TEXT_W, BODY, DIM, "No install is on record, and nothing of this run is left in ur0:tai." );
+		return;
+	}
+	if ( *s->last.backup )
+	{
+		y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "%s", config[s->config_state] ) + 14;
+	}
+	say( to, TEXT_X, y, TEXT_W, BODY, DIM, s->phase == PHASE_DONE ? "The last install on record is complete, and Undo puts back what was there before it." : "Undo puts back what was there before. The next start of this app offers it again." );
 }
 
 static void draw_end( const struct app* app, uint32_t* to )
 {
 	const struct setup* s = &app->setup;
 	int                 y = BOARD + 24;
-	draw_text( to, TEXT_X, y, TEXT_W, TITLE, SILK, app->undoing ? "Everything is back" : "Installed" );
+	draw_text( to, TEXT_X, y, TEXT_W, TITLE, SILK, app->undoing ? "Undone" : "Installed" );
 	y += 56;
 	if ( app->undoing )
 	{
-		y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "config.txt is the file of before. The plugins stop at the next start of the console." );
+		y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "config.txt is as before the install. The next start of the console uses it." );
 		if ( *s->kept )
 		{
 			y = say( to, TEXT_X, y + 10, TEXT_W, BODY, DIM, "The changed file is kept as ur0:tai/%s.", s->kept );
@@ -598,8 +681,8 @@ static void draw_end( const struct app* app, uint32_t* to )
 	y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "The plugins load at the next start of the console. Without Enso, the exploit has to run again after it." );
 	y += 14;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "If the console does not start as usual" );
-	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Switch it off, then hold L while it starts, until the home screen is there. No plugin loads then." );
-	y = say( to, TEXT_X, y + 6, TEXT_W, BODY, SILK, "Start Vita Setup and press SELECT to undo." );
+	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Switch it off, then hold L while it starts, until the home screen is there. No plugin loads then. Start Vita Setup and press SELECT to undo." );
+	y = say( to, TEXT_X, y + 6, TEXT_W, BODY, SILK, "A card that a plugin mounts, such as SD2Vita, is absent with L held, and every app on it too. Then use a VitaShell on the official memory card or the internal storage." );
 	if ( *s->last.backup )
 	{
 		say( to, TEXT_X, y + 6, TEXT_W, BODY, DIM, "By hand, in VitaShell: remove the new lines at the end of ur0:tai/config.txt. The file of before is %s.", s->last.backup );
@@ -609,7 +692,7 @@ static void draw_end( const struct app* app, uint32_t* to )
 void app_draw( const struct app* app, uint32_t* to )
 {
 	const struct setup* s    = &app->setup;
-	const char*         undo = !app->refusal && s->phase != PHASE_NONE ? "Undo the last install" : NULL;
+	const char*         undo = can_undo( app ) ? "Undo the last install" : NULL;
 	draw_box( to, 0, 0, SCREEN_W, SCREEN_H, MASK );
 	draw_line( app, to );
 	draw_board( to, LEFT, BOARD, RIGHT - LEFT, BOARD_H, 36, DEEP, MASK );

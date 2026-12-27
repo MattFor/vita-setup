@@ -64,6 +64,8 @@ struct config_facts
 	} part[PARTS];
 	int  rival_line; // udcd_uvc, or another build of vitastream
 	char rival[LINE_BYTES];
+	int  mount_line; // a plugin that mounts a card
+	char mount[LINE_BYTES];
 	char last_section[LINE_BYTES];
 	bool crlf;
 	bool open_end; // the last line has no line end

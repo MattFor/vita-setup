@@ -69,11 +69,23 @@ struct record
 
 enum phase
 {
-	PHASE_NONE,  // no install on record
-	PHASE_DONE,  // the last install is complete and can be undone
-	PHASE_EMPTY, // cut before anything changed
-	PHASE_CUT,   // cut in the middle of an install
-	PHASE_UNDO,  // cut in the middle of an undo
+	PHASE_NONE,    // no install on record
+	PHASE_DONE,    // the last install is complete and can be undone
+	PHASE_EMPTY,   // cut before anything changed
+	PHASE_CUT,     // cut in the middle of an install
+	PHASE_UNDO,    // cut in the middle of an undo
+	PHASE_UNKNOWN, // there is a record, and it cannot be read or understood
+};
+
+// What config.txt holds, as it was read, measured against the last install on record.
+enum config_state
+{
+	CONFIG_BEFORE, // the file of before, or an install that leaves config.txt alone
+	CONFIG_PART,   // every line of before, and a part of the new ones
+	CONFIG_NEW,
+	CONFIG_OTHER, // none of these: something else changed it, or it is damaged
+	CONFIG_GONE,
+	CONFIG_UNREADABLE,
 };
 
 struct setup
@@ -94,18 +106,21 @@ struct setup
 		const char*     version; // NULL when the file is missing or unknown
 		char            hash[65];
 	} part[PARTS];
-	int64_t       space;
-	struct record last;
-	enum phase    phase;
-	bool          config_changed; // since the last install, by somebody else
-	bool          can_finish;
-	char          before[CONFIG_ROOM]; // config.txt before the last install, from the backup
-	int           before_len;          // -1: the backup is gone or was changed
-	char          after[CONFIG_ROOM];  // the same with the lines of the last install
-	int           after_len;
+	int64_t           space;
+	struct record     last;
+	enum phase        phase;
+	enum config_state config_state;
+	bool              danger; // config.txt may be damaged, so the next start of the console may fail
+	bool              can_finish;
+	char              before[CONFIG_ROOM]; // config.txt before the last install, from the backup
+	int               before_len;          // -1: the backup is gone or was changed
+	char              after[CONFIG_ROOM];  // the same with the lines of the last install
+	int               after_len;
 
 	// What `setup_plan` decided.
+	bool stream;       // the choice: vitastream too
 	char blocked[240]; // why this choice cannot be installed, or empty
+	char note[240];    // what stays as it is although this app would have it otherwise, or empty
 	bool copy[PARTS], line[PARTS];
 	int  changes;
 	char next[CONFIG_ROOM];

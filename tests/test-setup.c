@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <taihen/parser.h>
+#include <time.h>
 
 #define CHECK( what )                                                                             \
 	do                                                                                            \
@@ -21,7 +22,7 @@
 
 static struct setup s;
 static char         at[200] = "start";
-static int          cuts, nested, failures;
+static int          cuts, nested, failures, harms;
 
 static const char usual[] =
 		"# plugins\n\n*KERNEL\n# storage first\nur0:tai/storagemgr.skprx\n\n*main\nur0:tai/henkaku.suprx\n*NPXS10015\nur0:tai/henkaku.suprx\n";
@@ -212,7 +213,7 @@ static void recover( struct sim* sim, struct sim* first, struct sim* done, struc
 			CHECK( equal( spare, first ) || equal( spare, done ) );
 			continue;
 		}
-		CHECK( !s.config_changed );
+		CHECK( s.config_state <= CONFIG_NEW && !s.danger );
 		if ( s.phase == PHASE_CUT && way == 0 )
 		{
 			CHECK( s.can_finish );
@@ -315,6 +316,84 @@ static void fail_everywhere( const struct story* story, struct sim* from, enum a
 	strcpy( at, outer );
 }
 
+// Whether config.txt has every byte of before, and after them only new lines, or what a cut leaves of those.
+static bool sound( struct sim* sim, const char* old, const char* new )
+{
+	struct sim_file* file = sim_find( sim, CONFIG );
+	if ( !file || sim->unreadable || file->len < strlen( old ) || memcmp( file->data, old, strlen( old ) ) != 0 )
+	{
+		return false;
+	}
+	for ( uint32_t i = strlen( old ); i < file->len; i++ )
+	{
+		if ( file->data[i] != '\n' && !( i < strlen( new ) && ( file->data[i] == new[i] || !file->data[i] ) ) )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// The storage damages config.txt while the app writes it. The app has to say so, now and at its next start, and an
+// undo has to bring the file back, also after a cut in the middle of that undo.
+static void harm_everywhere( const struct story* story, struct sim* from, enum act what, struct sim* first, const char* old, const char* new )
+{
+	static struct sim sim, harmed;
+	for ( enum harm harm = HARM_BYTES; harm < HARMS; harm++ )
+	{
+		snprintf( at, sizeof( at ), "%s: act %d, harm %d", story->name, what, harm );
+		sim_copy( &harmed, from );
+		start( &harmed );
+		harmed.harm = harm;
+		bool whole  = act( &harmed, what, story->stream );
+		if ( harmed.harm )
+		{
+			// This story does not write config.txt.
+			CHECK( whole );
+			return;
+		}
+		CHECK( !whole && *s.why );
+		harms++;
+		start( &harmed );
+		CHECK( s.danger && ( s.phase == PHASE_CUT || s.phase == PHASE_UNDO ) && !s.can_finish );
+		CHECK( *s.last.backup && s.before_len == ( int )strlen( old ) );
+		if ( harmed.unreadable )
+		{
+			enum phase phase = s.phase;
+			CHECK( !setup_undo( &s, true ) && !setup_finish( &s ) );
+			start( &harmed );
+			CHECK( s.danger && s.phase == phase );
+			harmed.unreadable = NULL;
+		}
+		for ( int step = 0;; step++ )
+		{
+			for ( int cut = 0; cut < CUTS; cut++ )
+			{
+				sim_copy( &sim, &harmed );
+				start( &sim );
+				sim.cut_at = step;
+				sim.cut    = cut;
+				whole      = setup_undo( &s, true );
+				if ( !sim.dead )
+				{
+					CHECK( whole && equal( &sim, first ) && is( &sim, CONFIG, old ) );
+					break;
+				}
+				nested++;
+				start( &sim );
+				CHECK( s.danger == !sound( &sim, old, new ) );
+				CHECK( equal( &sim, first ) || setup_undo( &s, true ) );
+				CHECK( equal( &sim, first ) && is( &sim, CONFIG, old ) );
+			}
+			if ( step && !sim.dead && sim.changes < step )
+			{
+				break;
+			}
+		}
+	}
+	strcpy( at, story->name );
+}
+
 static void run_out_of_space( const struct story* story, struct sim* first, struct sim* done, const char* old )
 {
 	static struct sim sim, spare;
@@ -356,9 +435,10 @@ static void tell_story( const struct story* story )
 	// A second install changes nothing.
 	sim_copy( &sim, &done );
 	start( &sim );
-	CHECK( s.phase == PHASE_DONE && !s.config_changed );
+	CHECK( s.phase == PHASE_DONE && s.config_state == ( *story->added ? CONFIG_NEW : CONFIG_BEFORE ) && !s.danger );
 	setup_plan( &s, story->stream );
-	CHECK( s.changes == 0 && s.next_len == s.config_len && sim.changes == 0 );
+	CHECK( s.changes == 0 && !*s.note && s.next_len == s.config_len && sim.changes == 0 );
+	CHECK( !setup_install( &s ) && sim.changes == 0 );
 
 	sim_copy( &undone, &done );
 	start( &undone );
@@ -380,6 +460,8 @@ static void tell_story( const struct story* story )
 	cut_everywhere( story, &done, UNDO, &first, &done, old, 0 );
 	fail_everywhere( story, &first, INSTALL, &first, &done, old );
 	fail_everywhere( story, &done, UNDO, &first, &done, old );
+	harm_everywhere( story, &first, INSTALL, &first, old, want );
+	harm_everywhere( story, &done, UNDO, &first, old, want );
 	run_out_of_space( story, &first, &done, old );
 	sim_clear( &first );
 	sim_clear( &done );
@@ -403,7 +485,7 @@ static void changed_config( void )
 
 	sim_copy( &sim, &done );
 	start( &sim );
-	CHECK( s.phase == PHASE_DONE && s.config_changed );
+	CHECK( s.phase == PHASE_DONE && s.config_state == CONFIG_OTHER && !s.danger );
 	CHECK( !setup_undo( &s, false ) && equal( &sim, &done ) );
 	CHECK( setup_undo( &s, true ) );
 	CHECK( is( &sim, CONFIG, usual ) && *s.kept );
@@ -456,6 +538,52 @@ end:
 	sim_clear( &sim );
 }
 
+// An undo that finds the older plugin gone, changed or not readable.
+static void older_plugin_gone( void )
+{
+	static struct sim first, done, sim;
+	console( &first, with_old );
+	sim_text( &first, FILE_KERNEL, "old kernel\n" );
+	sim_text( &first, FILE_USER, "old user\n" );
+	sim_copy( &done, &first );
+	start( &done );
+	CHECK( install( &done, false ) );
+	for ( int way = 0; way < 2; way++ )
+	{
+		snprintf( at, sizeof( at ), "older plugin %s", way ? "changed" : "gone" );
+		sim_copy( &sim, &done );
+		if ( way )
+		{
+			sim_text( &sim, FILE_USER ".old-1", "half a file" );
+		}
+		else
+		{
+			sim_remove( &sim, FILE_USER ".old-1" );
+		}
+		start( &sim );
+		CHECK( setup_undo( &s, false ) && strstr( s.why, "vitacompanion.suprx stays" ) );
+		CHECK( is( &sim, FILE_USER, "new user\n" ) && is( &sim, FILE_KERNEL, "old kernel\n" ) );
+		CHECK( !sim_find( &sim, "ur0:tai/vita-setup-1.txt" ) );
+	}
+	const char* const paths[] = { FILE_USER ".old-1", FILE_USER, "ur0:tai/vita-setup-1.txt" };
+	for ( int i = 0; i < 3; i++ )
+	{
+		snprintf( at, sizeof( at ), "%s not readable", paths[i] );
+		sim_copy( &sim, &done );
+		sim.unreadable = paths[i];
+		start( &sim );
+		CHECK( s.danger == ( i == 2 ) );
+		CHECK( !setup_undo( &s, false ) && strstr( s.why, "could not be read" ) );
+		CHECK( is( &sim, FILE_USER, "new user\n" ) && sim_find( &sim, "ur0:tai/vita-setup-1.txt" ) );
+		sim.unreadable = NULL;
+		start( &sim );
+		CHECK( setup_undo( &s, false ) && equal( &sim, &first ) );
+	}
+	sim_clear( &first );
+	sim_clear( &done );
+	sim_clear( &sim );
+}
+
 struct refusal
 {
 	const char* config;
@@ -492,14 +620,14 @@ static void refusals( void )
 		{ "*KERNEL\nur0:tai/a.skprx\n*!ALL\nur0:tai/henkaku.suprx\n", NULL, NULL, false, "*!" },
 		{ usual, FILE_USER, "a build of their own", false, "is not a version that this app knows" },
 		{ "*KERNEL\n*main\nux0:tai/vitacompanion.suprx\n", NULL, NULL, false, "Line 3 of config.txt names ux0:tai/vitacompanion.suprx, and there is no such file" },
-		{ "*KERNEL\n*main\nux0:tai/vitacompanion.suprx\n", "ux0:tai/vitacompanion.suprx", "old user\n", false, "ux0:tai/vitacompanion.suprx is not a version" },
+		{ "*KERNEL\n*main\nux0:tai/vitacompanion.suprx\n", "ux0:tai/vitacompanion.suprx", "old user\n", false, "Line 3 of config.txt loads version 1.12 from ux0:tai/vitacompanion.suprx. To install version 1.13, remove that line first" },
 		{ "*KERNEL\nur0:tai/vitacompanion.suprx\n*main\n", NULL, NULL, false, "Line 2 of config.txt has vitacompanion.suprx in a section" },
 		{ "*KERNEL\nur0:tai/udcd_uvc_oled_off.skprx\n*main\n", NULL, NULL, true, "Line 2 of config.txt loads ur0:tai/udcd_uvc_oled_off.skprx" },
 		{ "*KERNEL\nur0:tai/vitastream_diagnostic.skprx\n*main\n", NULL, NULL, true, "never run together" },
 		{ usual, FILE_KERNEL ".new", "?", false, "is in the way" },
-		{ usual, "ur0:tai/vita-setup-1.txt", "a letter\n", false, "is not from this app" },
-		{ usual, "ur0:tai/vita-setup-1.txt", other_name, false, "is not from this app" },
-		{ usual, "ur0:tai/vita-setup-1.txt", other_backup, false, "is not from this app" },
+		{ usual, "ur0:tai/vita-setup-1.txt", "a letter\n", false, "is damaged, or not from this app" },
+		{ usual, "ur0:tai/vita-setup-1.txt", other_name, false, "is damaged, or not from this app" },
+		{ usual, "ur0:tai/vita-setup-1.txt", other_backup, false, "is damaged, or not from this app" },
 	};
 	for ( unsigned i = 0; i < sizeof( list ) / sizeof( *list ); i++ )
 	{
@@ -516,12 +644,70 @@ static void refusals( void )
 		CHECK( !setup_install( &s ) && equal( &sim, &before ) );
 	}
 
+	// Nothing to change, yet not everything as this app would have it.
+	const struct refusal notes[] = {
+		{ "*KERNEL\n" FILE_KERNEL "\n*main\nux0:data/vitacompanion.suprx\n", "ux0:data/vitacompanion.suprx", "old user\n", false, "Line 4 of config.txt loads version 1.12 from ux0:data/vitacompanion.suprx." },
+		{ "*KERNEL\n" FILE_KERNEL "\n*main\nux0:data/vitacompanion.suprx\n", "ux0:data/vitacompanion.suprx", "own build", false, "ux0:data/vitacompanion.suprx is not a version that this app knows." },
+		{ "*KERNEL\n" FILE_KERNEL "\n*main\nux0:data/vitacompanion.suprx\n", NULL, NULL, false, "names ux0:data/vitacompanion.suprx, and there is no such file" },
+		{ "*KERNEL\n" FILE_KERNEL "\n*main\n" FILE_USER "\n", FILE_USER, "own build", false, FILE_USER " is not a version that this app knows." },
+	};
+	for ( unsigned i = 0; i < sizeof( notes ) / sizeof( *notes ); i++ )
+	{
+		snprintf( at, sizeof( at ), "note %u", i );
+		console( &sim, notes[i].config );
+		sim_text( &sim, FILE_KERNEL, "new kernel\n" );
+		if ( notes[i].path )
+		{
+			sim_text( &sim, notes[i].path, notes[i].text );
+		}
+		start( &sim );
+		setup_plan( &s, false );
+		CHECK( !s.changes && !*s.blocked && strstr( s.note, notes[i].says ) );
+	}
+
+	strcpy( at, "vitastream in place next to udcd_uvc" );
+	console( &sim, "*KERNEL\nur0:tai/udcd_uvc.skprx\n" FILE_STREAM "\n*main\n" );
+	sim_text( &sim, FILE_STREAM, "new stream\n" );
+	sim_copy( &before, &sim );
+	start( &sim );
+	setup_plan( &s, true );
+	CHECK( strstr( s.blocked, "never run together" ) && !setup_install( &s ) && equal( &sim, &before ) );
+
+	strcpy( at, "a file that cannot be read after the choice" );
+	console( &sim, "*KERNEL\n" FILE_STREAM "\n*main\n" );
+	start( &sim );
+	setup_plan( &s, true );
+	CHECK( s.copy[STREAM] && s.changes == 5 );
+	sim.unreadable = FILE_STREAM;
+	sim_copy( &before, &sim );
+	CHECK( !setup_install( &s ) && strstr( s.why, "changed while the app ran" ) && equal( &sim, &before ) );
+	sim.unreadable = NULL;
+
+	strcpy( at, "a plugin that mounts a card" );
+	start( &sim );
+	CHECK( !s.facts.mount_line );
+	const char* const mounts[] = { "ur0:tai/storagemgr.skprx", "ux0:tai/GameSD.skprx", "ur0:tai/usbmc.skprx", "ur0:tai/usbmcm.skprx" };
+	for ( int i = 0; i < 4; i++ )
+	{
+		char config[200];
+		snprintf( config, sizeof( config ), "*KERNEL\n#%s\nur0:tai/a.skprx\n%s\n*main\n%s\n", mounts[i], mounts[i], mounts[i] );
+		console( &sim, config );
+		start( &sim );
+		CHECK( s.facts.mount_line == 4 && strcmp( s.facts.mount, mounts[i] ) == 0 );
+	}
+
+	strcpy( at, "config.txt not readable, no install on record" );
+	console( &sim, usual );
+	sim.unreadable = CONFIG;
+	start( &sim );
+	CHECK( s.danger && s.phase == PHASE_NONE && strstr( s.refuse, "could not be read" ) );
+
 	strcpy( at, "no config.txt" );
 	console( &sim, usual );
 	sim_remove( &sim, CONFIG );
 	start( &sim );
 	setup_plan( &s, false );
-	CHECK( strstr( s.refuse, "There is no ur0:tai/config.txt" ) && !setup_install( &s ) && !sim_find( &sim, CONFIG ) );
+	CHECK( s.danger && strstr( s.refuse, "There is no ur0:tai/config.txt" ) && !setup_install( &s ) && !sim_find( &sim, CONFIG ) );
 
 	strcpy( at, "no space" );
 	console( &sim, usual );
@@ -571,22 +757,157 @@ static void refusals( void )
 	sim_clear( &before );
 }
 
-// With the number of a console, or `rest`: only that part.
+static const char* pick( const char* const* list, int count )
+{
+	return list[rand() % count];
+}
+
+// Random files for random consoles: install, then a cut, a failed call or harm anywhere, the next start, the undo.
+static void random_consoles( int seconds )
+{
+	static const char* const lines[] = {
+		"*KERNEL",
+		"*main",
+		"*ALL",
+		"*NPXS10015",
+		"* main ",
+		"*Kernel",
+		"*!NPXS10016",
+		"*",
+		"# comment",
+		"",
+		"  ",
+		"ur0:tai/henkaku.suprx",
+		"ur0:tai/storagemgr.skprx",
+		"#ur0:tai/vitacompanion.suprx",
+		FILE_USER,
+		FILE_KERNEL,
+		FILE_STREAM,
+		"UR0:TAI/VitaStream.skprx",
+		"ux0:data/vitacompanion.suprx",
+		"ur0:tai/x.skprx # c",
+		"uma0:a.skprx",
+		"ur0:tai/\xE3\x81\x82.suprx",
+		"# \xe9 latin",
+		"*!KERNEL",
+		"*!main",
+		"ur0:tai/udcd_uvc.skprx"
+	};
+	static const char* const ends[]     = { "\n", "\n", "\n", "\n", "\r\n", "\r\n", "\r", "" };
+	static const char* const files[]    = { FILE_KERNEL, FILE_USER, FILE_STREAM };
+	static const char* const versions[] = { "old kernel\n", "old user\n", "old stream\n", "new kernel\n", "new user\n", "new stream\n" };
+	static struct sim        sim, first;
+	int                      runs = 0, installs = 0, refused = 0;
+	const time_t             end = time( NULL ) + seconds;
+	for ( unsigned seed = 1; time( NULL ) < end; seed++, runs++ )
+	{
+		srand( seed );
+		snprintf( at, sizeof( at ), "random %u", seed );
+		char text[8192] = "", new[sizeof( text ) + 200];
+		for ( int i = rand() % 14; i > 0; i-- )
+		{
+			strcat( text, pick( lines, sizeof( lines ) / sizeof( *lines ) - 3 * ( rand() % 3 > 0 ) ) );
+			strcat( text, pick( ends, i > 1 ? 7 : 8 ) );
+		}
+		while ( seed % 6 == 0 && strlen( text ) % 4096 )
+		{
+			strcat( text, "\n" );
+		}
+		console( &sim, text );
+		for ( int i = 0; i < PARTS; i++ )
+		{
+			int kind = rand() % 5;
+			if ( kind < 3 )
+			{
+				sim_text( &sim, files[i], kind == 2 && rand() % 4 == 0 ? "own build" : versions[i + ( kind == 1 ? PARTS : 0 )] );
+			}
+		}
+		if ( rand() % 4 == 0 )
+		{
+			sim_text( &sim, "ux0:data/vitacompanion.suprx", versions[rand() % 2 ? 1 : 4] );
+		}
+		sim.no_resize = rand() % 5 == 0;
+		sim_copy( &first, &sim );
+		start( &sim );
+		bool stream = rand() % 2;
+		setup_plan( &s, stream );
+		if ( *s.refuse || *s.blocked || !s.changes )
+		{
+			refused++;
+			CHECK( !setup_install( &s ) && equal( &sim, &first ) );
+			continue;
+		}
+		snprintf( new, sizeof( new ), "%.*s", s.next_len, s.next );
+		int fault = rand() % 5, when = 1 + rand() % 30;
+		sim.cut     = rand() % CUTS;
+		sim.changes = sim.reads = 0;
+		sim.cut_at              = fault == 1 ? when : 0;
+		sim.fail_at             = fault == 2 ? when : 0;
+		sim.fail_read           = fault == 3 ? when : 0;
+		sim.harm                = fault == 4 ? 1 + rand() % ( HARMS - 1 ) : HARM_NONE;
+		bool whole              = setup_install( &s );
+		installs += whole;
+		cuts += sim.dead;
+		failures += !whole && fault > 1 && fault < 4;
+		harms += !whole && fault == 4;
+		start( &sim );
+		CHECK( s.danger == !sound( &sim, text, new ) );
+		CHECK( !whole || ( !s.danger && s.phase == PHASE_DONE ) );
+		if ( whole )
+		{
+			setup_plan( &s, stream );
+			CHECK( !s.changes );
+		}
+		if ( sim.unreadable )
+		{
+			CHECK( !setup_undo( &s, true ) );
+			sim.unreadable = NULL;
+			start( &sim );
+		}
+		if ( s.can_finish && rand() % 2 )
+		{
+			CHECK( setup_finish( &s ) );
+			start( &sim );
+		}
+		if ( s.phase != PHASE_NONE )
+		{
+			CHECK( setup_undo( &s, true ) );
+		}
+		if ( sim.no_resize )
+		{
+			CHECK( sound( &sim, text, text ) );
+			sim_text( &sim, CONFIG, text );
+		}
+		CHECK( equal( &sim, &first ) && is( &sim, CONFIG, text ) );
+	}
+	printf( "setup: %d random consoles, %d refused or complete, %d installed\n", runs, refused, installs );
+	sim_clear( &sim );
+	sim_clear( &first );
+}
+
+// With the number of a console, `rest`, or `random SECONDS`: only that part.
 int main( int argc, char** argv )
 {
 	int         count = sizeof( stories ) / sizeof( *stories );
 	const char* only  = argc > 1 ? argv[1] : "";
+	const char* name  = only;
 	for ( int i = 0; i < count; i++ )
 	{
-		if ( !*only || ( *only != 'r' && atoi( only ) == i ) )
+		if ( !*only || ( *only >= '0' && *only <= '9' && atoi( only ) == i ) )
 		{
 			tell_story( &stories[i] );
+			name = *only ? stories[i].name : only;
 		}
 	}
-	if ( !*only || *only == 'r' )
+	if ( !*only || strcmp( only, "rest" ) == 0 )
 	{
 		changed_config();
+		older_plugin_gone();
 		refusals();
 	}
-	printf( "setup %s: %d cuts, %d second cuts during the repair, %d failed calls: all right\n", *only == 'r' || !*only ? only : stories[atoi( only ) % count].name, cuts, nested, failures );
+	if ( strcmp( only, "random" ) == 0 )
+	{
+		random_consoles( argc > 2 ? atoi( argv[2] ) : 10 );
+	}
+	printf( "setup %s: %d cuts, %d second cuts during the repair, %d failed calls, %d damaged files: all right\n", name, cuts, nested, failures, harms );
 }

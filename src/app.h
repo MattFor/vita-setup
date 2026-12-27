@@ -36,7 +36,6 @@ struct app
 	struct setup setup;
 	enum screen  screen;
 	const char*  refusal; // from the platform, before anything is read
-	bool         stream;  // the second choice
 	bool         cross_is_yes;
 	bool         undoing;
 	char         log[12][40]; // the steps of the work so far

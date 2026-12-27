@@ -321,6 +321,11 @@ void config_look( const char* text, int len, struct config_facts* facts )
 				facts->rival_line = line.number;
 				memcpy( facts->rival, line.text, line.len );
 			}
+			else if ( part == PARTS && read && kernel && !facts->mount_line && ( starts( name, name_len, "storagemgr" ) || starts( name, name_len, "gamesd" ) || starts( name, name_len, "usbmc" ) ) )
+			{
+				facts->mount_line = line.number;
+				memcpy( facts->mount, line.text, line.len );
+			}
 		}
 	}
 	if ( !section.text )

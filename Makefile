@@ -49,8 +49,9 @@ $(BUILD)/vita-setup.vpk: $(BUILD)/eboot.bin $(BUILD)/param.sfo $(BUILD)/plugins 
 		licences/vitastream-source.txt=$(BUILD)/vitastream-source.txt licences/vita-setup.txt=LICENSE
 
 # Each test runs by itself, so `make -j4 test` runs them at the same time.
-STORIES := 0 1 2 3 4 5 6 rest
+STORIES := 0 1 2 3 4 5 6 rest random
 FUZZ_SECONDS ?= 45
+RANDOM_SECONDS ?= 45
 HOST := $(HOSTCC) $(WARN) -g -fsanitize=address,undefined -Itests/taihen-parser
 PARSER := $(wildcard tests/taihen-parser/*.c)
 TEST_DEPS := $(SRC) $(HEADERS) $(wildcard tests/*.c tests/*.h) $(PARSER)
@@ -64,7 +65,7 @@ $(BUILD)/test-config: $(TEST_DEPS) | $(BUILD)
 	$(HOST) -O1 -fsanitize=fuzzer tests/fuzz-config.c src/config.c $(PARSER) -o $@
 
 $(BUILD)/screens: $(TEST_DEPS) | $(BUILD)
-	$(HOST) -O1 -Wno-unused-function -DVERSION='"$(VERSION)"' tests/screens.c $(SRC) -lm -o $@
+	$(HOST) -O1 -Wno-unused-function -DVERSION='"$(VERSION)"' -Wl,--wrap=draw_text,--wrap=draw_paragraph tests/screens.c $(SRC) -lm -o $@
 
 $(BUILD)/test-files: $(TEST_DEPS) $(wildcard tests/psp2/io/*.h) | $(BUILD)
 	$(HOST) -O1 -Itests tests/test-files.c src/files.c -o $@
@@ -73,7 +74,7 @@ $(BUILD)/config-lines: $(TEST_DEPS) | $(BUILD)
 	$(HOST) -O1 tests/config-lines.c src/config.c -o $@
 
 test-setup-%: $(BUILD)/test-setup
-	$< $*
+	$< $* $(RANDOM_SECONDS)
 
 test-config: $(BUILD)/test-config
 	mkdir -p $(BUILD)/corpus

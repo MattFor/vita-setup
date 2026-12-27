@@ -11,3 +11,5 @@ Tried in the emulator Vita3K, not yet on a real console.
 - Copied files are checked with SHA-256. `config.txt` gets a dated backup before its new lines.
 - Undo puts back the old `config.txt` and the old files.
 - After a power cut, the next start of the app shows where the install stopped, and finishes or undoes it.
+- When `config.txt` cannot be read or is damaged, the screen says not to restart, names the backup and offers the undo.
+- A warning when a plugin mounts the memory card, because that card is absent at a start with L held.

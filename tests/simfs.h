@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 enum
 {
@@ -21,6 +22,18 @@ enum cut
 	CUT_ZEROS,  // a write: the file has its new length, and zeros in place of new data
 	CUT_LATE,   // a write: the second half came before the first
 	CUTS,
+};
+
+// What becomes of config.txt when it is written: the call says that all is well, or not.
+enum harm
+{
+	HARM_NONE,
+	HARM_BYTES,  // other bytes at its start
+	HARM_EMPTY,  // no byte at all
+	HARM_SECTOR, // its last bytes are others
+	HARM_GONE,
+	HARM_READ, // no read of it works any more
+	HARMS,
 };
 
 struct sim_file
@@ -41,13 +54,16 @@ struct sim
 	int             reads, fail_read; // the number of the read that fails, or 0
 	bool            no_resize;        // a console that does not shorten files
 	bool            dead;
+	enum harm       harm;
+	const char*     unreadable; // the path of a file that cannot be read
 };
 
 static struct sim_file* sim_find( struct sim* sim, const char* path )
 {
 	for ( int i = 0; i < SIM_FILES; i++ )
 	{
-		if ( sim->file[i].path[0] && strcmp( sim->file[i].path, path ) == 0 )
+		// The storage of the console does not tell capitals from small letters.
+		if ( sim->file[i].path[0] && strcasecmp( sim->file[i].path, path ) == 0 )
 		{
 			return &sim->file[i];
 		}
@@ -130,7 +146,7 @@ static bool sim_goes( struct sim* sim, bool* last )
 static int sim_read( void* ctx, const char* path, uint32_t at, void* to, uint32_t len )
 {
 	struct sim* sim = ctx;
-	if ( sim->dead || ++sim->reads == sim->fail_read )
+	if ( sim->dead || ++sim->reads == sim->fail_read || ( sim->unreadable && strcmp( path, sim->unreadable ) == 0 ) )
 	{
 		return FS_ERROR;
 	}
@@ -143,6 +159,34 @@ static int sim_read( void* ctx, const char* path, uint32_t at, void* to, uint32_
 	len           = len < left ? len : left;
 	memcpy( to, file->data + ( len ? at : 0 ), len );
 	return len;
+}
+
+static void sim_harm( struct sim* sim, struct sim_file* file )
+{
+	if ( !sim->harm || strcmp( file->path, "ur0:tai/config.txt" ) != 0 )
+	{
+		return;
+	}
+	uint32_t some = file->len < 40 ? file->len : 40;
+	switch ( sim->harm )
+	{
+		case HARM_BYTES:
+			memset( file->data, 'Z', some );
+			break;
+		case HARM_SECTOR:
+			memset( file->data + file->len - some, 'Z', some );
+			break;
+		case HARM_EMPTY:
+			file->len = file->data[0] = 0;
+			break;
+		case HARM_GONE:
+			free( file->data );
+			*file = ( struct sim_file ){ 0 };
+			break;
+		default:
+			sim->unreadable = "ur0:tai/config.txt";
+	}
+	sim->harm = HARM_NONE;
 }
 
 static int sim_create( void* ctx, const char* path )
@@ -198,6 +242,7 @@ static int sim_write( void* ctx, const char* path, uint32_t at, const void* from
 	uint32_t skip = last && sim->cut == CUT_LATE ? take / 2 : 0;
 	memcpy( file->data + at + skip, ( const char* )from + skip, take - skip );
 	file->len = new_len;
+	sim_harm( sim, file );
 	return last ? FS_ERROR : full ? FS_FULL
 	                              : 0;
 }
@@ -214,6 +259,7 @@ static int sim_resize( void* ctx, const char* path, uint32_t len )
 	sim->space += file->len - len;
 	file->len       = len;
 	file->data[len] = 0;
+	sim_harm( sim, file );
 	return last ? FS_ERROR : 0;
 }
 

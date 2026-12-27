@@ -28,6 +28,22 @@ static bool fail( struct setup* s, const char* text, ... )
 	return false;
 }
 
+// Adds to `why` what an undo leaves alone.
+static void leave( struct setup* s, const char* text, ... ) __attribute__( ( format( printf, 2, 3 ) ) );
+
+static void leave( struct setup* s, const char* text, ... )
+{
+	size_t len = strlen( s->why );
+	if ( len && len + 1 < sizeof( s->why ) )
+	{
+		strcpy( s->why + len++, " " );
+	}
+	va_list list;
+	va_start( list, text );
+	vsnprintf( s->why + len, sizeof( s->why ) - len, text, list );
+	va_end( list );
+}
+
 static const char* meaning( int error )
 {
 	return error == FS_MISSING ? "it is not there" : error == FS_EXISTS ? "the name is taken"
@@ -216,6 +232,10 @@ static bool put_config( struct setup* s, const char* want, int len )
 {
 	static char text[CONFIG_ROOM];
 	int         now = load( s, CONFIG, text, sizeof( text ) );
+	if ( now == FS_MISSING )
+	{
+		now = create( s, CONFIG );
+	}
 	if ( now < 0 || now == sizeof( text ) )
 	{
 		return fail( s, "config.txt could not be read: %s.", meaning( now ) );
@@ -372,21 +392,31 @@ static bool load_before( struct setup* s )
 	return true;
 }
 
-static bool changed_by_others( struct setup* s )
+static enum config_state compare_config( struct setup* s, int got )
 {
 	char hash[65];
+	if ( got < 0 )
+	{
+		return got == FS_MISSING ? CONFIG_GONE : CONFIG_UNREADABLE;
+	}
 	hash_text( s->config, s->config_len, hash );
-	return *s->last.backup && strcmp( hash, s->last.old_config ) != 0 && strcmp( hash, s->last.new_config ) != 0 &&
-	       ( s->before_len < 0 || !between( s->config, s->config_len, s->before, s->before_len, s->after, s->after_len ) );
+	if ( !*s->last.backup || strcmp( hash, s->last.old_config ) == 0 || ( s->before_len >= 0 && holds( s->config, s->config_len, s->before, s->before_len ) ) )
+	{
+		return CONFIG_BEFORE;
+	}
+	if ( strcmp( hash, s->last.new_config ) == 0 )
+	{
+		return CONFIG_NEW;
+	}
+	return s->before_len >= 0 && between( s->config, s->config_len, s->before, s->before_len, s->after, s->after_len ) ? CONFIG_PART : CONFIG_OTHER;
 }
 
-static bool look_at_record( struct setup* s )
+static void look_at_record( struct setup* s )
 {
 	static char text[4096];
-	s->last           = ( struct record ){ 0 };
-	s->phase          = PHASE_NONE;
-	s->config_changed = s->can_finish = false;
-	s->before_len                     = -1;
+	s->last       = ( struct record ){ 0 };
+	s->phase      = PHASE_NONE;
+	s->before_len = -1;
 	for ( int number = RECORDS; number; number-- )
 	{
 		int len = load( s, record_path( number ).text, text, sizeof( text ) );
@@ -395,11 +425,18 @@ static bool look_at_record( struct setup* s )
 			continue;
 		}
 		s->last.number = number;
-		if ( len < 0 || len == sizeof( text ) || !parse_record( text, len, &s->last ) )
+		if ( len < 0 )
 		{
-			s->last.number = 0;
-			snprintf( s->refuse, sizeof( s->refuse ), "%s could not be read, or is not from this app.", record_path( number ).text );
-			return false;
+			s->phase = PHASE_UNKNOWN;
+			snprintf( s->refuse, sizeof( s->refuse ), "%s could not be read. It says what the last install changed.", record_path( number ).text );
+			return;
+		}
+		if ( len == sizeof( text ) || !parse_record( text, len, &s->last ) )
+		{
+			s->last  = ( struct record ){ 0 };
+			s->phase = PHASE_UNKNOWN;
+			snprintf( s->refuse, sizeof( s->refuse ), "%s is damaged, or not from this app. Such a file says what the last install changed.", record_path( number ).text );
+			return;
 		}
 		s->phase = !s->last.ready ? PHASE_EMPTY : s->last.undo ? PHASE_UNDO
 		                                : s->last.done         ? PHASE_DONE
@@ -408,15 +445,8 @@ static bool look_at_record( struct setup* s )
 		{
 			load_before( s );
 		}
-		s->config_changed = changed_by_others( s );
-		s->can_finish     = s->phase == PHASE_CUT && !s->config_changed;
-		for ( int i = 0; i < PARTS; i++ )
-		{
-			s->can_finish &= !*s->last.file[i].hash || strcmp( s->last.file[i].hash, pins[i].hash ) == 0;
-		}
-		break;
+		return;
 	}
-	return true;
 }
 
 static void look_at_part( struct setup* s, int part )
@@ -443,33 +473,32 @@ static void look_at_part( struct setup* s, int part )
 
 void setup_look( struct setup* s )
 {
+	char byte;
+	int  got = load( s, CONFIG, s->config, sizeof( s->config ) ), first = load( s, FIRST_CONFIG, &byte, 1 );
 	s->refuse[0]  = 0;
 	s->space      = s->fs->space( s->fs->ctx );
-	s->config_len = load( s, CONFIG, s->config, sizeof( s->config ) );
-	int got       = s->config_len;
-	if ( got < 0 )
-	{
-		s->config_len = 0;
-	}
+	s->config_len = got < 0 ? 0 : got;
 	config_look( s->config, s->config_len, &s->facts );
+	look_at_record( s );
+	s->config_state = compare_config( s, got );
+	s->can_finish   = s->phase == PHASE_CUT && s->config_state <= CONFIG_NEW;
 	for ( int i = 0; i < PARTS; i++ )
 	{
 		look_at_part( s, i );
+		s->can_finish &= !*s->last.file[i].hash || strcmp( s->last.file[i].hash, pins[i].hash ) == 0;
 	}
-	if ( !look_at_record( s ) )
+	bool bad  = s->config_state >= CONFIG_GONE || ( s->config_state == CONFIG_OTHER && ( s->phase != PHASE_DONE || s->facts.unclear ) );
+	s->danger = s->phase == PHASE_UNKNOWN || ( bad && ( first == FS_MISSING || s->phase != PHASE_NONE ) );
+	if ( *s->refuse )
 	{
 		return;
 	}
-	char byte;
-	int  first = load( s, FIRST_CONFIG, &byte, 1 );
 	if ( first != FS_MISSING )
 	{
 		snprintf( s->refuse, sizeof( s->refuse ), first < 0 ? FIRST_CONFIG " could not be read." : "taiHEN reads " FIRST_CONFIG " and ignores " CONFIG ". This app changes only the second one." );
 	}
 	else if ( got < 0 )
 	{
-		// Nothing can be finished or undone without the file.
-		s->phase = PHASE_NONE;
 		snprintf( s->refuse, sizeof( s->refuse ), got == FS_MISSING ? "There is no " CONFIG "." : CONFIG " could not be read." );
 	}
 	else if ( s->facts.unclear )
@@ -519,21 +548,40 @@ static void plan_set( struct setup* s, enum part first, enum part last )
 		}
 		change |= s->copy[i] || s->line[i];
 	}
-	if ( foreign >= 0 && change )
+	if ( foreign < 0 )
 	{
-		struct path usual = part_path( foreign, "" );
-		const char* path  = s->facts.part[foreign].line ? s->facts.part[foreign].path : usual.text;
-		if ( s->part[foreign].state == PART_MISSING )
-		{
-			block( s, "Line %d of config.txt names %s, and there is no such file. Remove that line first.", s->facts.part[foreign].line, path );
-		}
-		block( s, "%s is not a version that this app knows, so it stays. To install version %s, remove or rename it first.", path, pins[foreign].version );
+		return;
+	}
+	struct path     usual = part_path( foreign, "" );
+	int             line  = s->facts.part[foreign].line;
+	const char *    path = line ? s->facts.part[foreign].path : usual.text, *version = s->part[foreign].version, *wanted = pins[foreign].version;
+	enum part_state state = s->part[foreign].state;
+	if ( state == PART_MISSING )
+	{
+		snprintf( s->note, sizeof( s->note ), "Line %d of config.txt names %s, and there is no such file.", line, path );
+	}
+	else if ( version )
+	{
+		snprintf( s->note, sizeof( s->note ), "Line %d of config.txt loads version %s from %s.", line, version, path );
+	}
+	else
+	{
+		snprintf( s->note, sizeof( s->note ), state == PART_UNREADABLE ? "%s could not be read." : "%s is not a version that this app knows.", path );
+	}
+	if ( change && s->facts.part[foreign].elsewhere )
+	{
+		block( s, "%s To install version %s, remove that line first.", s->note, wanted );
+	}
+	else if ( change )
+	{
+		block( s, "%s It stays. To install version %s, remove or rename it first.", s->note, wanted );
 	}
 }
 
 void setup_plan( struct setup* s, bool stream )
 {
-	s->blocked[0] = 0;
+	s->stream     = stream;
+	s->blocked[0] = s->note[0] = 0;
 	memset( s->copy, 0, sizeof( s->copy ) );
 	memset( s->line, 0, sizeof( s->line ) );
 	plan_set( s, COMPANION_KERNEL, COMPANION_USER );
@@ -637,6 +685,24 @@ static bool swap_part( struct setup* s, int part )
 	return got >= 0 || fail( s, "%s could not be renamed: %s.", part_name[part], meaning( got ) );
 }
 
+// Reads config.txt again. False when it is no longer what the install may add to.
+static bool load_config( struct setup* s, bool whole )
+{
+	char hash[65];
+	int  got      = load( s, CONFIG, s->config, sizeof( s->config ) );
+	s->config_len = got < 0 ? 0 : got;
+	if ( got < 0 && got != FS_MISSING )
+	{
+		return fail( s, "config.txt could not be read: %s.", meaning( got ) );
+	}
+	hash_text( s->config, s->config_len, hash );
+	if ( got >= 0 && ( whole ? strcmp( hash, s->last.old_config ) == 0 : between( s->config, s->config_len, s->before, s->before_len, s->after, s->after_len ) ) )
+	{
+		return true;
+	}
+	return fail( s, "config.txt changed while the app ran. It was left alone." );
+}
+
 static bool carry_on( struct setup* s )
 {
 	struct record* r = &s->last;
@@ -648,11 +714,9 @@ static bool carry_on( struct setup* s )
 		if ( !load_before( s ) )
 		{
 			// config.txt changes only after the backup is complete, so it is still the old one.
-			s->config_len = load( s, CONFIG, s->config, sizeof( s->config ) );
-			hash_text( s->config, s->config_len < 0 ? 0 : s->config_len, hash );
-			if ( strcmp( hash, r->old_config ) != 0 )
+			if ( !load_config( s, true ) )
 			{
-				return fail( s, "config.txt changed while the app ran. It was left alone." );
+				return false;
 			}
 			if ( drop( s, path.text ) < 0 || !write_new( s, path.text, s->config, s->config_len ) || !load_before( s ) )
 			{
@@ -694,12 +758,7 @@ static bool carry_on( struct setup* s )
 	if ( *r->backup )
 	{
 		tell( s, "Change", "config.txt" );
-		s->config_len = load( s, CONFIG, s->config, sizeof( s->config ) );
-		if ( s->config_len < 0 || !between( s->config, s->config_len, s->before, s->before_len, s->after, s->after_len ) )
-		{
-			return fail( s, "config.txt changed while the app ran. It was left alone." );
-		}
-		if ( !put_config( s, s->after, s->after_len ) )
+		if ( !load_config( s, false ) || !put_config( s, s->after, s->after_len ) )
 		{
 			return false;
 		}
@@ -709,29 +768,31 @@ static bool carry_on( struct setup* s )
 
 bool setup_install( struct setup* s )
 {
-	char before[65], now[65], parts[PARTS][65];
-	bool stream = s->copy[STREAM] || s->line[STREAM];
+	char            before[65], now[65], parts[PARTS][65];
+	enum part_state states[PARTS];
 	s->why[0] = s->kept[0] = 0;
 	hash_text( s->config, s->config_len, before );
 	for ( int i = 0; i < PARTS; i++ )
 	{
 		strcpy( parts[i], s->part[i].hash );
+		states[i] = s->part[i].state;
 	}
 	setup_look( s );
 	hash_text( s->config, s->config_len, now );
 	bool changed = strcmp( before, now ) != 0;
 	for ( int i = 0; i < PARTS; i++ )
 	{
-		changed |= strcmp( parts[i], s->part[i].hash ) != 0;
+		changed |= states[i] != s->part[i].state || strcmp( parts[i], s->part[i].hash ) != 0;
 	}
-	if ( changed )
+	if ( changed && !*s->refuse )
 	{
 		return fail( s, "A file changed while the app ran. Nothing was written." );
 	}
-	setup_plan( s, stream );
-	if ( *s->refuse || *s->blocked || ( s->phase != PHASE_NONE && s->phase != PHASE_DONE ) )
+	setup_plan( s, s->stream );
+	if ( *s->refuse || *s->blocked || !s->changes || ( s->phase != PHASE_NONE && s->phase != PHASE_DONE ) )
 	{
 		return fail( s, "%s", *s->refuse ? s->refuse : *s->blocked ? s->blocked
+		                                       : !s->changes       ? "There is nothing to change."
 		                                                           : "The last run is not finished." );
 	}
 
@@ -776,24 +837,34 @@ bool setup_finish( struct setup* s )
 
 static bool undo_part( struct setup* s, int part )
 {
-	char        now[65];
+	char        now[65], older[65];
 	const char *hash = s->last.file[part].hash, *before = s->last.file[part].before;
 	struct path path = part_path( part, "" ), old = old_path( part, s->last.number );
 	if ( !*hash )
 	{
 		return true;
 	}
-	int got = hash_file( s, path.text, now );
-	if ( got == 0 && strcmp( now, hash ) == 0 )
+	int got = hash_file( s, path.text, now ), old_got = *before ? hash_file( s, old.text, older ) : FS_MISSING;
+	if ( ( got < 0 && got != FS_MISSING ) || ( old_got < 0 && old_got != FS_MISSING ) )
+	{
+		return fail( s, "%s could not be read.", got < 0 && got != FS_MISSING ? path.text : old.text );
+	}
+	bool back = old_got == 0 && strcmp( older, before ) == 0, new = got == 0 && strcmp( now, hash ) == 0;
+	if ( *before && !back && ( new || got == FS_MISSING ) )
+	{
+		// The new file is better than none.
+		leave( s, new ? "%s stays, because %s is gone or was changed." : "%s is not there, and %s is gone or was changed.", part_name[part], old.text );
+	}
+	else if ( new )
 	{
 		got = drop( s, path.text );
 		got = got < 0 ? got : FS_MISSING;
 	}
 	else if ( got == 0 && strcmp( now, before ) != 0 )
 	{
-		fail( s, "%s was changed after the install, so it stays.", part_name[part] );
+		leave( s, "%s was changed after the install, so it stays.", part_name[part] );
 	}
-	if ( got == FS_MISSING && *before && exists( s, old.text ) )
+	if ( got == FS_MISSING && back )
 	{
 		got = move( s, old.text, path.text );
 	}
@@ -809,23 +880,21 @@ bool setup_undo( struct setup* s, bool even_if_changed )
 	s->why[0] = s->kept[0] = 0;
 	setup_look( s );
 	struct record* r = &s->last;
-	if ( s->phase == PHASE_NONE )
+	if ( s->phase == PHASE_NONE || s->phase == PHASE_UNKNOWN )
 	{
-		return fail( s, "There is nothing to undo." );
+		return fail( s, "%s", s->phase == PHASE_NONE ? "There is nothing to undo." : s->refuse );
 	}
-	if ( *r->backup )
+	if ( s->config_state == CONFIG_UNREADABLE )
 	{
-		char hash[65];
-		hash_text( s->config, s->config_len, hash );
-		bool old = strcmp( hash, r->old_config ) == 0;
-		if ( !old && s->before_len < 0 )
-		{
-			return fail( s, "The backup %s is gone or was changed. Nothing was undone.", r->backup );
-		}
-		if ( s->config_changed && !even_if_changed )
-		{
-			return fail( s, "config.txt was changed after the install. Nothing was undone." );
-		}
+		return fail( s, "config.txt could not be read. Nothing was undone." );
+	}
+	if ( *r->backup && s->config_state != CONFIG_BEFORE && s->before_len < 0 )
+	{
+		return fail( s, "The backup %s is gone or was changed. Nothing was undone.", r->backup );
+	}
+	if ( s->config_state == CONFIG_OTHER && !even_if_changed )
+	{
+		return fail( s, "config.txt was changed after the install. Nothing was undone." );
 	}
 	if ( r->ready && !r->undo && !mark( s, "undo" ) )
 	{
@@ -834,11 +903,11 @@ bool setup_undo( struct setup* s, bool even_if_changed )
 	if ( *r->backup && s->before_len >= 0 )
 	{
 		tell( s, "Put back", "config.txt" );
-		if ( s->config_changed )
+		if ( s->config_state == CONFIG_OTHER && s->config_len )
 		{
 			for ( int i = 0; i < 100; i++ )
 			{
-				snprintf( s->kept, sizeof( s->kept ), i ? "config-%.20s-%d.txt" : "config-%.20s.txt", s->stamp, i );
+				snprintf( s->kept, sizeof( s->kept ), i ? "config-changed-%.20s-%d.txt" : "config-changed-%.20s.txt", s->stamp, i );
 				if ( !exists( s, backup_path( s->kept ).text ) )
 				{
 					break;
@@ -849,12 +918,9 @@ bool setup_undo( struct setup* s, bool even_if_changed )
 				return false;
 			}
 		}
-		if ( !holds( s->config, s->config_len, s->before, s->before_len ) || s->config_len != s->before_len )
+		if ( ( s->config_state != CONFIG_BEFORE || s->config_len != s->before_len ) && !put_config( s, s->before, s->before_len ) )
 		{
-			if ( !put_config( s, s->before, s->before_len ) )
-			{
-				return false;
-			}
+			return false;
 		}
 	}
 	for ( int i = 0; i < PARTS; i++ )

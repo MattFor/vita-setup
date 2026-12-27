@@ -22,12 +22,51 @@ static void expect( bool right, const char* what )
 	}
 }
 
-static void save( const char* name )
+// Every text of the last picture. The linker sends the calls of app.c here first.
+static char words[8000];
+
+void __real_draw_text( uint32_t* to, int x, int y, int max, enum font font, uint32_t colour, const char* text );
+int  __real_draw_paragraph( uint32_t* to, int x, int y, int w, enum font font, uint32_t colour, const char* text );
+void __wrap_draw_text( uint32_t* to, int x, int y, int max, enum font font, uint32_t colour, const char* text );
+int  __wrap_draw_paragraph( uint32_t* to, int x, int y, int w, enum font font, uint32_t colour, const char* text );
+
+static void keep_words( const char* text )
+{
+	size_t len = strlen( words );
+	snprintf( words + len, sizeof( words ) - len, "%s\n", text );
+}
+
+void __wrap_draw_text( uint32_t* to, int x, int y, int max, enum font font, uint32_t colour, const char* text )
+{
+	keep_words( text );
+	__real_draw_text( to, x, y, max, font, colour, text );
+}
+
+int __wrap_draw_paragraph( uint32_t* to, int x, int y, int w, enum font font, uint32_t colour, const char* text )
+{
+	keep_words( text );
+	int end = __real_draw_paragraph( to, x, y, w, font, colour, text );
+	expect( end <= 470, text ); // the board of src/app.c ends at 476
+	return end;
+}
+
+static bool says( const char* text )
+{
+	return strstr( words, text );
+}
+
+static void draw( void )
 {
 	while ( app_move( &app ) )
 	{
 	}
+	words[0] = 0;
 	app_draw( &app, picture );
+}
+
+static void save( const char* name )
+{
+	draw();
 	char path[300];
 	snprintf( path, sizeof( path ), "%s/%s.ppm", folder, name );
 	FILE* file = fopen( path, "wb" );
@@ -56,10 +95,10 @@ static void on_show( void* ctx )
 static void begin( void )
 {
 	sim.dead    = false;
-	sim.changes = sim.cut_at = 0;
-	fs                       = sim_fs( &sim );
-	app                      = ( struct app ){ .cross_is_yes = true, .show = on_show };
-	app.setup.fs             = &fs;
+	sim.changes = sim.cut_at = sim.fail_at = 0;
+	fs                                     = sim_fs( &sim );
+	app                                    = ( struct app ){ .cross_is_yes = true, .show = on_show };
+	app.setup.fs                           = &fs;
 	strcpy( app.setup.stamp, "2026-12-27-023405" );
 	app_start( &app );
 }
@@ -80,10 +119,59 @@ static void press( enum key key, enum screen then, const char* what )
 	expect( app_key( &app, key ) == WISH_NONE && app.screen == then, what );
 }
 
+static const char usual[] = "*KERNEL\nur0:tai/storagemgr.skprx\n*main\nur0:tai/henkaku.suprx\n*NPXS10015\nur0:tai/henkaku.suprx\n";
+
+#define BACKUP "config-2026-12-27-023405.txt"
+
+// The screen has to warn of a restart, offer none, name the backup and offer the undo.
+static void expect_danger( const char* state, const char* name )
+{
+	save( name );
+	expect( says( "Do not restart the console" ) && says( state ), "the danger is on the screen" );
+	expect( !says( "still loads" ) && !says( "of this run is left" ) && !says( "Installed" ) && !says( "Restart now" ), "no comfort in danger" );
+	expect( says( "rename " BACKUP " to config.txt" ), "the backup and the way back by hand" );
+	expect( says( "Undo" ), "the undo is offered" );
+}
+
+// The storage damages config.txt during the install, or during the undo after it.
+static void danger( enum harm harm, const char* state, bool undoing, const char* name )
+{
+	char picture_name[60];
+	console( usual );
+	press( KEY_YES, SCREEN_NOTES, "warnings before the harm" );
+	if ( undoing )
+	{
+		press( KEY_YES, SCREEN_END, "install before the harm" );
+		begin();
+		press( KEY_UNDO, SCREEN_UNDO, "undo before the harm" );
+	}
+	sim.harm = harm;
+	press( KEY_YES, SCREEN_FAILED, "harm" );
+	snprintf( picture_name, sizeof( picture_name ), "10-danger-%s", name );
+	expect_danger( state, picture_name );
+	begin();
+	expect( app.screen == SCREEN_CUT, "the next start knows of the danger" );
+	snprintf( picture_name, sizeof( picture_name ), "11-danger-%s-next-start", name );
+	expect_danger( state, picture_name );
+	press( KEY_YES, SCREEN_UNDO, "undo in danger" );
+	draw();
+	expect( !says( "as the install left it" ), "the undo screen tells the state" );
+	if ( harm == HARM_READ )
+	{
+		press( KEY_YES, SCREEN_FAILED, "no undo without a read" );
+		expect_danger( state, "10-danger-undo-without-a-read" );
+		sim.unreadable = NULL;
+		begin();
+		press( KEY_UNDO, SCREEN_UNDO, "undo when the file can be read again" );
+	}
+	press( KEY_YES, SCREEN_END, "undone" );
+	draw();
+	expect( says( "Undone" ) && strcmp( sim_find( &sim, "ur0:tai/config.txt" )->data, usual ) == 0, "the file of before is back" );
+}
+
 int main( int argc, char** argv )
 {
-	static const char usual[] = "*KERNEL\nur0:tai/storagemgr.skprx\n*main\nur0:tai/henkaku.suprx\n*NPXS10015\nur0:tai/henkaku.suprx\n";
-	folder                    = argc > 1 ? argv[1] : ".";
+	folder = argc > 1 ? argv[1] : ".";
 
 	console( usual );
 	expect( app.screen == SCREEN_LOOK, "first screen" );
@@ -93,18 +181,19 @@ int main( int argc, char** argv )
 	int before = sim.changes;
 	press( KEY_YES, SCREEN_NOTES, "warnings" );
 	save( "2-warnings" );
+	expect( says( "Line 2 of config.txt mounts it with ur0:tai/storagemgr.skprx" ), "the card that is absent with L held" );
 	press( KEY_NO, SCREEN_LOOK, "back" );
 	press( KEY_YES, SCREEN_NOTES, "warnings again" );
 	expect( sim.changes == before && !before, "nothing is written before the confirmation" );
 	work_name = "3-install";
 	press( KEY_YES, SCREEN_END, "install" );
 	save( "4-restart" );
+	expect( says( "Restart now" ) && says( "SD2Vita" ) && says( "internal storage" ), "the way back with L held" );
 	expect( app_key( &app, KEY_YES ) == WISH_RESTART && app_key( &app, KEY_NO ) == WISH_CLOSE, "restart" );
 
 	begin();
 	expect( app.setup.phase == PHASE_DONE && !app.setup.changes, "all is there" );
-	app.stream = true;
-	setup_plan( &app.setup, true );
+	press( KEY_DOWN, SCREEN_LOOK, "vitastream too" );
 	save( "5-nothing-to-change" );
 	press( KEY_YES, SCREEN_LOOK, "nothing to confirm" );
 	press( KEY_UNDO, SCREEN_UNDO, "undo" );
@@ -128,8 +217,7 @@ int main( int argc, char** argv )
 	expect( strcmp( sim_find( &sim, "ur0:tai/config.txt" )->data, usual ) == 0, "the old file is back" );
 
 	console( usual );
-	app.stream = true;
-	setup_plan( &app.setup, true );
+	press( KEY_DOWN, SCREEN_LOOK, "vitastream before the cut" );
 	press( KEY_YES, SCREEN_NOTES, "warnings before the cut" );
 	sim.cut_at = 13;
 	sim.cut    = CUT_HALF;
@@ -144,8 +232,58 @@ int main( int argc, char** argv )
 	sim.fail_at = 8;
 	press( KEY_YES, SCREEN_FAILED, "fault" );
 	save( "9-stopped" );
+	expect( says( "it is the file of before" ), "the state of config.txt after the fault" );
 	press( KEY_YES, SCREEN_UNDO, "undo after the fault" );
 	press( KEY_YES, SCREEN_END, "undone after the fault" );
+
+	danger( HARM_READ, "cannot be read now", false, "unreadable" );
+	danger( HARM_EMPTY, "neither the file of before nor the new one", false, "empty" );
+	danger( HARM_BYTES, "neither the file of before nor the new one", false, "damaged" );
+	danger( HARM_SECTOR, "neither the file of before nor the new one", true, "damaged-undo" );
+	danger( HARM_GONE, "There is no config.txt now", true, "gone-undo" );
+
+	// config.txt goes away or gets damaged between two starts of the app.
+	console( usual );
+	press( KEY_YES, SCREEN_NOTES, "warnings before the loss" );
+	press( KEY_YES, SCREEN_END, "install before the loss" );
+	sim_remove( &sim, "ur0:tai/config.txt" );
+	begin();
+	expect( app.screen == SCREEN_REFUSED, "no config.txt" );
+	expect_danger( "There is no config.txt now", "0-config-gone" );
+	press( KEY_UNDO, SCREEN_UNDO, "undo without a config.txt" );
+	press( KEY_YES, SCREEN_END, "undone without a config.txt" );
+	expect( strcmp( sim_find( &sim, "ur0:tai/config.txt" )->data, usual ) == 0, "config.txt is back" );
+	sim_text( &sim, "ur0:tai/vita-setup-1.txt", "vita-setup 1\nZZZZ" );
+	sim.unreadable = "ur0:tai/vita-setup-1.txt";
+	begin();
+	save( "0-note-unreadable" );
+	expect( app.screen == SCREEN_REFUSED && says( "Do not restart the console" ) && says( "config-DATE-TIME.txt" ) && !says( "Undo the last" ), "a note that cannot be read" );
+	sim.unreadable = NULL;
+	console( usual );
+	sim_remove( &sim, "ur0:tai/config.txt" );
+	begin();
+	save( "0-config-gone-no-record" );
+	expect( app.screen == SCREEN_REFUSED && says( "Do not restart the console" ) && says( "ur0:tai: rename a good copy" ), "no config.txt and no install on record" );
+
+	// The older plugin of before is gone, so the new one stays.
+	console( usual );
+	sim_text( &sim, "ur0:tai/vitacompanion.suprx", "old user\n" );
+	begin();
+	press( KEY_YES, SCREEN_NOTES, "warnings before the update" );
+	press( KEY_YES, SCREEN_END, "update" );
+	sim_remove( &sim, "ur0:tai/vitacompanion.suprx.old-1" );
+	begin();
+	press( KEY_UNDO, SCREEN_UNDO, "undo of the update" );
+	press( KEY_YES, SCREEN_END, "undone, but for one file" );
+	save( "7-undone-one-file-stays" );
+	expect( says( "vitacompanion.suprx stays" ) && sim_find( &sim, "ur0:tai/vitacompanion.suprx" ), "the new plugin stays" );
+
+	console( "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nux0:data/vitacompanion.suprx\n" );
+	sim_text( &sim, "ur0:tai/vitacompanion_kernel.skprx", "new kernel\n" );
+	sim_text( &sim, "ux0:data/vitacompanion.suprx", "old user\n" );
+	begin();
+	save( "5-older-elsewhere" );
+	expect( says( "Nothing to change" ) && says( "loads version 1.12 from ux0:data/vitacompanion.suprx" ), "an older plugin from another folder" );
 
 	console( "*KERNEL\nur0:tai/udcd_uvc_oled_off.skprx\n#ur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/henkaku.suprx\nfoo\n" );
 	save( "1-check-switched-off" );
