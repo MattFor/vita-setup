@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Tried in the emulator Vita3K, not yet on a real console.
+Tested on a PCH-1000 with firmware 3.65, and in the emulator Vita3K.
 
 ### Added
 
