@@ -21,8 +21,10 @@ make -j4 test
 | `src/setup.c`            | The plan, the install, the undo and the record of the steps               |
 | `src/app.c`              | The screens and the way between them                                      |
 | `src/draw.c`             | Boxes, lines and text in a picture                                        |
-| `src/main.c`             | The only file with calls to the console                                   |
-| `tests/simfs.h`          | A simulated storage that cuts the power, fails and fills up               |
+| `src/files.c`            | The file calls of the console                                             |
+| `src/main.c`             | The buttons, the screen and the restart of the console                    |
+| `tests/simfs.h`          | A simulated storage that cuts the power, fails, fills up and does damage  |
+| `tests/psp2/`            | The file calls of the VitaSDK, for `tests/test-files.c`                   |
 | `tests/taihen-parser/`   | The parser of taiHEN itself, to compare with                              |
 | `tools/plugins.py`       | `renew` takes the newest releases of the plugins into `plugins.lock.json` |
 | `tools/bake-font.py`     | Makes `assets/font.bin` from [Barlow](https://github.com/jpt/barlow)      |
@@ -31,7 +33,7 @@ make -j4 test
 ## Before a pull request
 
 ```sh
-clang-format --dry-run --Werror src/*.[ch] tests/*.[ch]
+clang-format --dry-run --Werror src/*.[ch] tests/*.[ch] tests/psp2/io/*.h
 ruff check . && ruff format --check .
 make -j4 test
 ```

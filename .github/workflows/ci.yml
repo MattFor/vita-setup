@@ -28,7 +28,7 @@ jobs:
           pipx install ruff==0.16.5
 
       - name: clang-format
-        run: clang-format --dry-run --Werror src/*.[ch] tests/*.[ch]
+        run: clang-format --dry-run --Werror src/*.[ch] tests/*.[ch] tests/psp2/io/*.h
 
       - name: Prettier
         run: npx --yes prettier@3.9.6 --check .

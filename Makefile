@@ -32,8 +32,8 @@ $(BUILD)/plugins: plugins.lock.json tools/plugins.py | $(BUILD)
 $(BUILD)/vitastream-source.txt: plugins.lock.json tools/plugins.py | $(BUILD)
 	$(PYTHON) tools/plugins.py notice > $@
 
-$(BUILD)/vita-setup.elf: $(SRC) src/main.c $(HEADERS) $(BUILD)/pins.c tools/room.ld
-	$(CC) $(CFLAGS) -Isrc -Wl,-q,--gc-sections,-T,tools/room.ld $(SRC) src/main.c $(BUILD)/pins.c $(LIBS) -o $@
+$(BUILD)/vita-setup.elf: $(SRC) src/files.c src/main.c $(HEADERS) $(BUILD)/pins.c tools/room.ld
+	$(CC) $(CFLAGS) -Isrc -Wl,-q,--gc-sections,-T,tools/room.ld $(SRC) src/files.c src/main.c $(BUILD)/pins.c $(LIBS) -o $@
 	$(TOOL)/arm-vita-eabi-strip -g $@
 
 $(BUILD)/eboot.bin: $(BUILD)/vita-setup.elf
@@ -55,7 +55,7 @@ HOST := $(HOSTCC) $(WARN) -g -fsanitize=address,undefined -Itests/taihen-parser
 PARSER := $(wildcard tests/taihen-parser/*.c)
 TEST_DEPS := $(SRC) $(HEADERS) $(wildcard tests/*.c tests/*.h) $(PARSER)
 
-test: $(STORIES:%=test-setup-%) test-config test-screens test-check-config
+test: $(STORIES:%=test-setup-%) test-config test-files test-screens test-check-config
 
 $(BUILD)/test-setup: $(TEST_DEPS) | $(BUILD)
 	$(HOST) -O2 tests/test-setup.c src/config.c src/sha256.c src/setup.c $(PARSER) -o $@
@@ -66,6 +66,9 @@ $(BUILD)/test-config: $(TEST_DEPS) | $(BUILD)
 $(BUILD)/screens: $(TEST_DEPS) | $(BUILD)
 	$(HOST) -O1 -Wno-unused-function -DVERSION='"$(VERSION)"' tests/screens.c $(SRC) -lm -o $@
 
+$(BUILD)/test-files: $(TEST_DEPS) $(wildcard tests/psp2/io/*.h) | $(BUILD)
+	$(HOST) -O1 -Itests tests/test-files.c src/files.c -o $@
+
 $(BUILD)/config-lines: $(TEST_DEPS) | $(BUILD)
 	$(HOST) -O1 tests/config-lines.c src/config.c -o $@
 
@@ -75,6 +78,9 @@ test-setup-%: $(BUILD)/test-setup
 test-config: $(BUILD)/test-config
 	mkdir -p $(BUILD)/corpus
 	$< -max_total_time=$(FUZZ_SECONDS) -max_len=600 -print_final_stats=1 -verbosity=0 -artifact_prefix=$(BUILD)/ $(BUILD)/corpus
+
+test-files: $(BUILD)/test-files
+	$<
 
 test-screens: $(BUILD)/screens
 	mkdir -p $(BUILD)/pictures
@@ -87,5 +93,5 @@ test-check-config: $(BUILD)/config-lines
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all vpk test test-config test-screens test-check-config clean
+.PHONY: all vpk test test-config test-files test-screens test-check-config clean
 .DELETE_ON_ERROR:
