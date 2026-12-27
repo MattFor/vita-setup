@@ -32,8 +32,8 @@ $(BUILD)/plugins: plugins.lock.json tools/plugins.py | $(BUILD)
 $(BUILD)/vitastream-source.txt: plugins.lock.json tools/plugins.py | $(BUILD)
 	$(PYTHON) tools/plugins.py notice > $@
 
-$(BUILD)/vita-setup.elf: $(SRC) src/main.c $(HEADERS) $(BUILD)/pins.c
-	$(CC) $(CFLAGS) -Isrc -Wl,-q,--gc-sections $(SRC) src/main.c $(BUILD)/pins.c $(LIBS) -o $@
+$(BUILD)/vita-setup.elf: $(SRC) src/main.c $(HEADERS) $(BUILD)/pins.c tools/room.ld
+	$(CC) $(CFLAGS) -Isrc -Wl,-q,--gc-sections,-T,tools/room.ld $(SRC) src/main.c $(BUILD)/pins.c $(LIBS) -o $@
 	$(TOOL)/arm-vita-eabi-strip -g $@
 
 $(BUILD)/eboot.bin: $(BUILD)/vita-setup.elf
