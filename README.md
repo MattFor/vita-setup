@@ -10,7 +10,8 @@ Installs VitaCompanion and vitastream on a modded PlayStation Vita, with a backu
 
 The programs on [vita.mattfor.com](https://vita.mattfor.com) need these two plugins.
 
-**Tried in the emulator Vita3K, not yet on a real console.** Keep a copy of the folder `ur0:tai`.
+**Not released yet.** It works in the emulator Vita3K, and its test on a real console is open. The link and the QR code
+under [Install](#install) work from the first release.
 
 ## Features
 
