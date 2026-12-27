@@ -18,3 +18,5 @@ const int older_count = 3;
 #define FILE_KERNEL "ur0:tai/vitacompanion_kernel.skprx"
 #define FILE_USER "ur0:tai/vitacompanion.suprx"
 #define FILE_STREAM "ur0:tai/vitastream.skprx"
+#define FILE_USB "ur0:tai/" USB_NAME
+#define STREAM_SETTINGS "ur0:tai/vitastream.cfg"

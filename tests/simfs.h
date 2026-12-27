@@ -10,6 +10,7 @@
 enum
 {
 	SIM_FILES = 40,
+	SIM_ENTRY = 32, // the bytes that a new name takes
 };
 
 enum cut
@@ -124,6 +125,16 @@ static void sim_copy( struct sim* to, const struct sim* from )
 	}
 }
 
+// The empty file of VitaCompanion is only made and removed, and never with something in it. This watches every call.
+static void sim_watch( struct sim* sim, const char* path, bool make_or_remove )
+{
+	struct sim_file* file = sim_find( sim, path );
+	if ( strcasecmp( path, "ur0:tai/" USB_NAME ) == 0 && ( !make_or_remove || ( file && file->len ) ) )
+	{
+		abort();
+	}
+}
+
 // Whether the call may go on. A cut call still does its part first, as `sim->cut` says.
 static bool sim_goes( struct sim* sim, bool* last )
 {
@@ -195,6 +206,7 @@ static int sim_create( void* ctx, const char* path )
 {
 	struct sim* sim = ctx;
 	bool        last;
+	sim_watch( sim, path, true );
 	if ( !sim_goes( sim, &last ) )
 	{
 		return FS_ERROR;
@@ -203,6 +215,11 @@ static int sim_create( void* ctx, const char* path )
 	{
 		return FS_EXISTS;
 	}
+	if ( sim->space < SIM_ENTRY )
+	{
+		return last ? FS_ERROR : FS_FULL;
+	}
+	sim->space -= SIM_ENTRY;
 	sim_put( sim, path, "", 0 );
 	return last ? FS_ERROR : 0;
 }
@@ -212,6 +229,7 @@ static int sim_write( void* ctx, const char* path, uint32_t at, const void* from
 	struct sim*      sim = ctx;
 	bool             last;
 	struct sim_file* file = sim_find( sim, path );
+	sim_watch( sim, path, false );
 	if ( !sim_goes( sim, &last ) )
 	{
 		return FS_ERROR;
@@ -254,6 +272,7 @@ static int sim_resize( void* ctx, const char* path, uint32_t len )
 	struct sim*      sim = ctx;
 	bool             last;
 	struct sim_file* file = sim_find( sim, path );
+	sim_watch( sim, path, false );
 	if ( !sim_goes( sim, &last ) || sim->no_resize || !file || len > file->len )
 	{
 		return !sim->dead && sim->no_resize == 2 ? 0 : FS_ERROR;
@@ -270,6 +289,8 @@ static int sim_rename( void* ctx, const char* from, const char* to )
 	struct sim*      sim = ctx;
 	bool             last;
 	struct sim_file* file = sim_find( sim, from );
+	sim_watch( sim, from, false );
+	sim_watch( sim, to, false );
 	if ( !sim_goes( sim, &last ) )
 	{
 		return FS_ERROR;
@@ -291,6 +312,7 @@ static int sim_remove( void* ctx, const char* path )
 	struct sim*      sim = ctx;
 	bool             last;
 	struct sim_file* file = sim_find( sim, path );
+	sim_watch( sim, path, true );
 	if ( !file && !sim->dead )
 	{
 		return FS_MISSING;
@@ -299,7 +321,7 @@ static int sim_remove( void* ctx, const char* path )
 	{
 		return FS_ERROR;
 	}
-	sim->space += file->len;
+	sim->space += file->len + SIM_ENTRY;
 	free( file->data );
 	*file = ( struct sim_file ){ 0 };
 	return last ? FS_ERROR : 0;

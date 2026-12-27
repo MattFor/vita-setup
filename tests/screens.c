@@ -39,6 +39,7 @@ static void keep_words( const char* text )
 void __wrap_draw_text( uint32_t* to, int x, int y, int max, enum font font, uint32_t colour, const char* text )
 {
 	keep_words( text );
+	expect( y <= 448 || y >= 476, text ); // no line of text crosses the end of the board
 	__real_draw_text( to, x, y, max, font, colour, text );
 }
 
@@ -169,6 +170,94 @@ static void danger( enum harm harm, const char* state, bool undoing, const char*
 	expect( says( "Undone" ) && strcmp( sim_find( &sim, "ur0:tai/config.txt" )->data, usual ) == 0, "the file of before is back" );
 }
 
+// The cable of VitaCompanion: its file is told, made, kept when something is in it, and refused with serial=off.
+static void cable( void )
+{
+	console( usual );
+	press( KEY_DOWN, SCREEN_LOOK, "vitastream and the cable" );
+	draw();
+	expect( says( USB_NAME ) && says( "new, empty" ), "the empty file is on the list" );
+	press( KEY_YES, SCREEN_NOTES, "warnings with vitastream" );
+	save( "2-warnings-stream" );
+	expect( says( "Content Manager cannot use it any more" ) && says( "Line 2 of config.txt mounts it" ), "the cable is told before the install" );
+	press( KEY_YES, SCREEN_END, "install with vitastream" );
+	save( "4-restart-stream" );
+	expect( says( "VitaCompanion uses the cable 15 seconds later" ) && sim_find( &sim, FILE_USB ), "the file is there" );
+	begin();
+	press( KEY_UNDO, SCREEN_UNDO, "undo with the empty file" );
+	save( "6-undo-stream" );
+	expect( says( "Remove" ) && says( USB_NAME ), "the undo removes the empty file" );
+	sim_text( &sim, FILE_USB, "something" );
+	begin();
+	press( KEY_UNDO, SCREEN_UNDO, "undo with something in the file" );
+	save( "6-undo-file-not-empty" );
+	expect( says( "Keep" ) && says( "not empty any more" ), "the undo says that it keeps the file" );
+	press( KEY_YES, SCREEN_END, "undone, but for the file" );
+	save( "7-undone-file-stays" );
+	expect( says( USB_NAME " is not empty any more, so it stays" ) && sim_find( &sim, FILE_USB ), "the file stays" );
+
+	// Picture and sound from an install that did not make the file.
+	console( usual );
+	press( KEY_DOWN, SCREEN_LOOK, "vitastream before the file" );
+	press( KEY_YES, SCREEN_NOTES, "warnings before the file" );
+	press( KEY_YES, SCREEN_END, "install before the file" );
+	sim_remove( &sim, FILE_USB );
+	begin();
+	save( "1-check-file-missing" );
+	expect( says( "1.13, not on the cable" ) && says( USB_NAME " is not there" ), "the first choice tells that the file is missing" );
+	press( KEY_YES, SCREEN_LOOK, "nothing to confirm with the first choice" );
+	press( KEY_DOWN, SCREEN_LOOK, "the choice that adds the file" );
+	save( "1-check-file-only" );
+	expect( app.setup.changes == 1 && says( "new, empty" ) && !says( "vitastream.skprx" ), "only the file is on the list" );
+	press( KEY_YES, SCREEN_NOTES, "warnings before the file alone" );
+	press( KEY_YES, SCREEN_END, "the file alone" );
+	save( "4-restart-file-only" );
+	begin();
+	draw();
+	expect( app.screen == SCREEN_LOOK && !says( "not on the cable" ) && !says( USB_NAME ), "nothing is missing" );
+
+	console( usual );
+	sim_text( &sim, STREAM_SETTINGS, "screen=on\nserial=off\n" );
+	begin();
+	press( KEY_DOWN, SCREEN_LOOK, "serial=off" );
+	save( "1-check-serial-off" );
+	expect( says( "This cannot be installed" ) && says( "Change it to serial=on first" ), "serial=off is told" );
+	press( KEY_YES, SCREEN_LOOK, "nothing to confirm with serial=off" );
+
+	// The longest list of changes, and the longest undo.
+	console( "*KERNEL\nur0:tai/storagemgr.skprx\n#ur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/henkaku.suprx\n" );
+	press( KEY_DOWN, SCREEN_LOOK, "a long list" );
+	save( "1-check-stream-switched-off" );
+	expect( says( "Line 3 stays off with its #" ), "the line that is switched off" );
+	press( KEY_YES, SCREEN_NOTES, "warnings after a long list" );
+	sim.cut_at = 15;
+	sim.cut    = CUT_AFTER;
+	press( KEY_YES, SCREEN_FAILED, "cut at the file" );
+	begin();
+	expect( app.screen == SCREEN_CUT && app.setup.can_finish && sim_find( &sim, FILE_USB ), "a cut after the file" );
+	save( "8-cut-stream" );
+	expect( says( USB_NAME ) && says( "has the new lines" ), "the file is on the screen of the cut" );
+	press( KEY_YES, SCREEN_END, "finish after the file" );
+	struct sim_file* config = sim_find( &sim, "ur0:tai/config.txt" );
+	char             text[2000];
+	snprintf( text, sizeof( text ), "%s*main\nur0:tai/a.suprx\nur0:tai/b.suprx\nur0:tai/c.suprx\nur0:tai/d.suprx\n", config->data );
+	sim_text( &sim, "ur0:tai/config.txt", text );
+	begin();
+	press( KEY_UNDO, SCREEN_UNDO, "the longest undo" );
+	save( "6-undo-changed-stream" );
+	expect( says( "These lines go away, and 1 more" ), "the count of the lines that go away" );
+	press( KEY_YES, SCREEN_END, "the longest undo is done" );
+	expect( !sim_find( &sim, FILE_USB ), "the empty file is gone" );
+
+	console( usual );
+	sim.no_sync = true;
+	begin();
+	press( KEY_DOWN, SCREEN_LOOK, "vitastream without a sync" );
+	press( KEY_YES, SCREEN_NOTES, "warnings before vitastream without a sync" );
+	press( KEY_YES, SCREEN_END, "vitastream without a sync" );
+	save( "4-restart-stream-no-sync" );
+}
+
 int main( int argc, char** argv )
 {
 	folder = argc > 1 ? argv[1] : ".";
@@ -236,6 +325,8 @@ int main( int argc, char** argv )
 	expect( says( "it is the file of before" ), "the state of config.txt after the fault" );
 	press( KEY_YES, SCREEN_UNDO, "undo after the fault" );
 	press( KEY_YES, SCREEN_END, "undone after the fault" );
+
+	cable();
 
 	danger( HARM_READ, "cannot be read now", false, "unreadable" );
 	danger( HARM_EMPTY, "config.txt is empty now", false, "empty" );

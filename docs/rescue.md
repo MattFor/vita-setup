@@ -90,3 +90,6 @@ back. The undo keeps the present file as `config-changed-DATE-TIME.txt`.
 
 `vita-setup-1.txt` in `ur0:tai` names each file and the backup. Remove the new lines from `config.txt` first, restart,
 and only then delete the files.
+
+If VitaCompanion stays and vitastream goes, delete `ur0:tai/vitacompanion_usb.txt` too. Otherwise VitaCompanion takes the
+cable for itself, and Content Manager cannot use it.

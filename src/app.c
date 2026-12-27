@@ -15,6 +15,7 @@ enum
 	PAD      = 24,
 	TEXT_X   = LEFT + PAD,
 	TEXT_W   = RIGHT - LEFT - 2 * PAD,
+	ROW      = 24, // of a list of changes
 	PADS     = 4,
 	PAD_STEP = ( RIGHT - LEFT - 96 ) / ( PADS - 1 ),
 };
@@ -243,6 +244,12 @@ static void draw_buttons( const struct app* app, uint32_t* to, const char* yes, 
 	}
 }
 
+// Picture and sound are installed, and VitaCompanion does not answer over the cable.
+static bool off_the_cable( const struct setup* s )
+{
+	return s->usb == FS_MISSING && s->facts.part[STREAM].line && s->part[STREAM].state == PART_CURRENT;
+}
+
 static const char* set_state( const struct setup* s, enum part first, enum part last, char* line, int room )
 {
 	const struct pin* pin     = &pins[first];
@@ -283,8 +290,9 @@ static const char* set_state( const struct setup* s, enum part first, enum part 
 	{
 		return "not complete";
 	}
-	snprintf( line, room, off ? "%s, switched off in line %d" : unlisted ? "%s, not in config.txt"
-	                                                                     : "%s",
+	snprintf( line, room, off ? "%s, switched off in line %d" : unlisted                                  ? "%s, not in config.txt"
+	                                                    : first == COMPANION_KERNEL && off_the_cable( s ) ? "%s, not on the cable"
+	                                                                                                      : "%s",
 	          pin->version,
 	          off );
 	return line;
@@ -343,13 +351,17 @@ static void draw_look( const struct app* app, uint32_t* to )
 	}
 	if ( !s->changes )
 	{
-		say( to, right, y, right_w, BODY, SILK, *s->note ? "%s It stays, because this app changes only files in ur0:tai that it knows." : "Every file is there and config.txt loads it.", s->note );
+		y = say( to, right, y, right_w, BODY, SILK, *s->note ? "%s It stays, because this app changes only files in ur0:tai that it knows." : "Every plugin is there and config.txt loads it.", s->note );
+		if ( off_the_cable( s ) )
+		{
+			say( to, right, y + 10, right_w, BODY, FAULT, "VitaCompanion does not use the cable, because ur0:tai/" USB_NAME " is not there. The choice \"%s\" adds it.", names[1] );
+		}
 		return;
 	}
 	bool files = false;
-	for ( int i = 0; i < PARTS; i++ )
+	for ( int i = 0; i <= PARTS; i++ )
 	{
-		if ( s->copy[i] )
+		if ( i < PARTS ? s->copy[i] : s->make_usb )
 		{
 			if ( !files )
 			{
@@ -357,12 +369,19 @@ static void draw_look( const struct app* app, uint32_t* to )
 				y += 24;
 				files = true;
 			}
+			const char* version = i < PARTS ? s->part[i].version : NULL;
 			draw_text( to, right, y, 14, BODY, GOLD, "+" );
-			draw_text( to, right + 18, y, 270, BODY, SILK, part_name[i] );
-			snprintf( line, sizeof( line ), s->part[i].version ? "for %s" : "new", s->part[i].version );
-			draw_text( to, right + right_w - text_width( BODY, line ), y, 90, BODY, DIM, line );
-			y += 26;
+			draw_text( to, right + 18, y, 270, BODY, SILK, i < PARTS ? part_name[i] : USB_NAME );
+			snprintf( line, sizeof( line ), version ? "for %s" : i < PARTS ? "new"
+			                                                               : "new, empty",
+			          version );
+			draw_text( to, right + right_w - text_width( BODY, line ), y, 120, BODY, DIM, line );
+			y += ROW;
 		}
+	}
+	if ( s->make_usb && s->next_len == s->config_len )
+	{
+		say( to, right, y + 8, right_w, BODY, DIM, "VitaCompanion uses the cable only when " USB_NAME " is there." );
 	}
 	if ( s->next_len > s->config_len )
 	{
@@ -378,7 +397,7 @@ static void draw_look( const struct app* app, uint32_t* to )
 				snprintf( line, sizeof( line ), "%.*s", len, at );
 				draw_text( to, right, y, 14, BODY, GOLD, "+" );
 				draw_text( to, right + 18, y, right_w - 18, BODY, SILK, line );
-				y += 26;
+				y += ROW;
 			}
 			at += len + 1;
 		}
@@ -386,7 +405,7 @@ static void draw_look( const struct app* app, uint32_t* to )
 		{
 			if ( s->line[i] && s->facts.part[i].off_line )
 			{
-				y = say( to, right, y + 4, right_w, SMALL, FAULT, "Line %d switches %s off with #. That line stays, and the new one works.", s->facts.part[i].off_line, part_name[i] );
+				y = say( to, right, y + 4, right_w, SMALL, FAULT, "Line %d stays off with its #. The new line works.", s->facts.part[i].off_line );
 				break;
 			}
 		}
@@ -481,6 +500,14 @@ static void draw_cut( const struct app* app, uint32_t* to )
 			y += 28;
 		}
 	}
+	if ( r->usb )
+	{
+		draw_text( to, TEXT_X, y, 280, BODY, DIM, USB_NAME );
+		draw_text( to, TEXT_X + 290, y, TEXT_W - 290, BODY, SILK, s->usb == FS_MISSING ? "not there" : s->usb < 0 ? "cannot be read"
+		                                                                                       : s->usb           ? "not empty any more"
+		                                                                                                          : "there" );
+		y += 28;
+	}
 	if ( s->phase == PHASE_CUT && s->can_finish )
 	{
 		say( to, TEXT_X, y + 14, TEXT_W, BODY, DIM, "Finish goes on from here. Undo puts back what was there before." );
@@ -496,18 +523,24 @@ static void draw_notes( const struct app* app, uint32_t* to )
 	const struct config_facts* facts = &app->setup.facts;
 	int                        y     = BOARD + 20;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "VitaCompanion has no password" );
-	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Anybody in the same network can read, change and delete files, press buttons and restart the console. It belongs in a trusted network only." );
-	y += 16;
+	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Anybody in its network can read and change files and press buttons. Use only a trusted one." );
+	y += 10;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "It takes memory from the home screen" );
 	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Every plugin under *main does. With too many of them, the PIN screen stops working on some consoles. The way back is to hold L while the console starts: then no plugin loads." );
-	y += 16;
+	y += 10;
+	if ( app->setup.stream )
+	{
+		draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "The plugins take the cable: Content Manager cannot use it any more" );
+		y += 44;
+	}
 	if ( facts->mount_line )
 	{
 		draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "With L held, a card is absent" );
 		say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Line %d of config.txt mounts it with %s. Its apps are absent then, and Vita Setup and VitaShell may be among them. The way back needs a VitaShell on the official memory card or the internal storage.", facts->mount_line, facts->mount );
 		return;
 	}
-	say( to, TEXT_X, y, TEXT_W, BODY, DIM, "The files are copied and checked first. Then config.txt gets a backup and its new lines. Nothing outside ur0:tai changes." );
+	bool lines = app->setup.next_len > app->setup.config_len;
+	say( to, TEXT_X, y, TEXT_W, BODY, DIM, lines ? "The files are copied and checked first. Then config.txt gets a backup and its new lines. Nothing outside ur0:tai changes." : "config.txt stays as it is. Nothing outside ur0:tai changes." );
 }
 
 int app_only_in( const char* a, int a_len, const char* b, int b_len, char out[DIFF_LINES][100] )
@@ -554,7 +587,7 @@ static void draw_undo( const struct app* app, uint32_t* to )
 		draw_text( to, TEXT_X, y, 150, BODY, DIM, "Put back" );
 		draw_text( to, TEXT_X + 110, y, TEXT_W - 110, BODY, SILK, "config.txt, from" );
 		draw_text( to, TEXT_X + 110 + text_width( BODY, "config.txt, from " ), y, 500, BODY, SILK, r->backup );
-		y += 28;
+		y += ROW;
 	}
 	for ( int i = 0; i < PARTS; i++ )
 	{
@@ -566,8 +599,14 @@ static void draw_undo( const struct app* app, uint32_t* to )
 			{
 				draw_text( to, TEXT_X + 110 + text_width( BODY, part_name[i] ) + 10, y, 300, BODY, DIM, "of before" );
 			}
-			y += 28;
+			y += ROW;
 		}
+	}
+	if ( r->usb && s->usb != FS_MISSING )
+	{
+		draw_text( to, TEXT_X, y, 150, BODY, DIM, s->usb > 0 ? "Keep" : "Remove" );
+		draw_text( to, TEXT_X + 110, y, TEXT_W - 110, BODY, SILK, s->usb > 0 ? USB_NAME ", because it is not empty any more" : USB_NAME );
+		y += ROW;
 	}
 	y += 8;
 	static const char* const config[] = {
@@ -597,23 +636,19 @@ static void draw_undo( const struct app* app, uint32_t* to )
 	for ( int side = 0; side < 2; side++ )
 	{
 		int count = side ? found : lost, x = TEXT_X + side * ( TEXT_W / 2 + 8 ), line_y = y + 24, w = TEXT_W / 2 - 8;
-		draw_text( to, x, y, w, SMALL, DIM, heads[side] );
+		say( to, x, y, w, SMALL, DIM, count > DIFF_LINES ? "%s, and %d more" : "%s", heads[side], count - DIFF_LINES );
 		for ( int i = 0; i < count && i < DIFF_LINES; i++ )
 		{
 			draw_text( to, x, line_y, 14, BODY, side ? GOLD : FAULT, side ? "+" : "-" );
 			draw_text( to, x + 18, line_y, w - 18, BODY, SILK, side ? back[i] : gone[i] );
-			line_y += 25;
+			line_y += ROW;
 		}
-		if ( count > DIFF_LINES )
-		{
-			say( to, x + 18, line_y, w, SMALL, DIM, "and %d more", count - DIFF_LINES );
-		}
-		else if ( !count )
+		if ( !count )
 		{
 			draw_text( to, x, line_y, w, BODY, SILK, "none" );
 		}
 	}
-	draw_text( to, TEXT_X, BOARD + BOARD_H - 34, TEXT_W, SMALL, DIM, "A copy of the present file is kept, with the date in its name." );
+	draw_text( to, TEXT_X, BOARD + BOARD_H - 28, TEXT_W, SMALL, DIM, "A copy of the present file is kept, with the date in its name." );
 }
 
 static void draw_log( const struct app* app, uint32_t* to, int y )
@@ -685,7 +720,7 @@ static void draw_end( const struct app* app, uint32_t* to )
 		}
 		return;
 	}
-	y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "The plugins load at the next start of the console. Without Enso, the exploit has to run again.%s", note );
+	y = say( to, TEXT_X, y, TEXT_W, BODY, SILK, "The plugins load at the next start of the console.%s Without Enso, the exploit has to run again.%s", s->last.usb && !s->no_sync ? " VitaCompanion uses the cable 15 seconds later." : "", note );
 	y += 14;
 	draw_text( to, TEXT_X, y, TEXT_W, HEAD, FAULT, "If the console does not start as usual" );
 	y = say( to, TEXT_X, y + 34, TEXT_W, BODY, SILK, "Switch it off, then hold L while it starts, until the home screen is there. No plugin loads then. Start Vita Setup and press SELECT to undo." );

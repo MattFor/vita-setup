@@ -5,9 +5,12 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #define TAI "ur0:tai/"
 #define CONFIG TAI "config.txt"
+#define USB_FILE TAI USB_NAME
+#define STREAM_SETTINGS TAI "vitastream.cfg"
 #define FIRST_CONFIG "ux0:tai/config.txt"
 #define MAGIC "vita-setup 1\n"
 
@@ -71,7 +74,7 @@ static bool allowed( const char* path, bool gone )
 			return !name[len] || strcmp( name + len, ".new" ) == 0 || strncmp( name + len, ".old-", 5 ) == 0;
 		}
 	}
-	return strncmp( name, "config-", 7 ) == 0 || strncmp( name, "vita-setup-", 11 ) == 0;
+	return strcmp( name, USB_NAME ) == 0 || strncmp( name, "config-", 7 ) == 0 || strncmp( name, "vita-setup-", 11 ) == 0;
 }
 
 static int create( struct setup* s, const char* path )
@@ -347,6 +350,10 @@ static bool parse_record( const char* text, int len, struct record* r )
 			strcpy( r->file[part_from( a )].hash, b );
 			strcpy( r->file[part_from( a )].before, c );
 		}
+		else if ( strcmp( key, "empty" ) == 0 && strcmp( a, USB_NAME ) == 0 )
+		{
+			r->usb = true;
+		}
 		else
 		{
 			strange = true;
@@ -379,6 +386,10 @@ static bool write_record( struct setup* s, const struct record* r )
 		{
 			len += snprintf( text + len, sizeof( text ) - len, "file %s %s %s\n", part_name[i], r->file[i].hash, r->file[i].before );
 		}
+	}
+	if ( r->usb )
+	{
+		len += snprintf( text + len, sizeof( text ) - len, "empty " USB_NAME "\n" );
 	}
 	hash_text( text, len, hash );
 	len += snprintf( text + len, sizeof( text ) - len, "ready %s\n", hash );
@@ -512,6 +523,7 @@ void setup_look( struct setup* s )
 		look_at_part( s, i );
 		s->can_finish &= !*s->last.file[i].hash || strcmp( s->last.file[i].hash, pins[i].hash ) == 0;
 	}
+	s->usb    = load( s, USB_FILE, &byte, 1 );
 	bool bad  = s->config_state >= CONFIG_EMPTY || ( s->config_state == CONFIG_OTHER && ( s->phase != PHASE_DONE || s->facts.unclear ) );
 	s->danger = s->phase == PHASE_UNKNOWN || ( bad && ( first == FS_MISSING || s->phase != PHASE_NONE ) );
 	if ( *s->refuse )
@@ -607,8 +619,47 @@ static void plan_set( struct setup* s, enum part first, enum part last )
 	}
 }
 
+// With serial=off, vitastream has no port to share, and VitaCompanion takes the whole cable away from the picture.
+static bool serial_off( char* text )
+{
+	bool off = false;
+	for ( char* line = strtok( strncmp( text, "\xEF\xBB\xBF", 3 ) == 0 ? text + 3 : text, "\n" ); line; line = strtok( NULL, "\n" ) )
+	{
+		char key[8] = "", value[4] = "";
+		sscanf( line, " %7[a-zA-Z] = %3[a-zA-Z0-9]", key, value );
+		off |= strcasecmp( key, "serial" ) == 0 && ( strcasecmp( value, "off" ) == 0 || strcmp( value, "0" ) == 0 );
+	}
+	return off;
+}
+
+// Only next to a vitastream of this app: without one, VitaCompanion takes the cable away from Content Manager.
+static void plan_usb( struct setup* s )
+{
+	char text[1025]; // vitastream reads no larger file
+	int  got    = load( s, STREAM_SETTINGS, text, sizeof( text ) - 1 );
+	s->make_usb = s->usb == FS_MISSING && ( s->copy[STREAM] || s->part[STREAM].state == PART_CURRENT );
+	if ( s->usb < 0 && s->usb != FS_MISSING )
+	{
+		block( s, USB_FILE " could not be read." );
+	}
+	if ( !s->make_usb && !s->copy[STREAM] && !s->line[STREAM] )
+	{
+		return;
+	}
+	text[got < 0 ? 0 : got] = 0;
+	if ( got < 0 && got != FS_MISSING )
+	{
+		block( s, STREAM_SETTINGS " could not be read." );
+	}
+	if ( serial_off( text ) )
+	{
+		block( s, STREAM_SETTINGS " has serial=off. Then VitaCompanion takes the cable away from the picture. Change it to serial=on first." );
+	}
+}
+
 void setup_plan( struct setup* s, bool stream )
 {
+	s->make_usb   = false;
 	s->stream     = stream;
 	s->blocked[0] = s->note[0] = 0;
 	memset( s->copy, 0, sizeof( s->copy ) );
@@ -621,9 +672,10 @@ void setup_plan( struct setup* s, bool stream )
 			block( s, "Line %d of config.txt loads %s. It must never run together with vitastream. Put a # in front of that line, then start this app again.", s->facts.rival_line, s->facts.rival );
 		}
 		plan_set( s, STREAM, STREAM );
+		plan_usb( s );
 	}
 	int64_t need = MARGIN;
-	s->changes   = 0;
+	s->changes   = s->make_usb;
 	for ( int i = 0; i < PARTS; i++ )
 	{
 		s->changes += s->copy[i] + s->line[i];
@@ -732,6 +784,20 @@ static bool load_config( struct setup* s, bool whole )
 	return fail( s, "config.txt changed while the app ran. It was left alone." );
 }
 
+// One call makes the empty file, so a cut leaves all of it or nothing.
+static bool put_usb( struct setup* s )
+{
+	char byte;
+	int  got = load( s, USB_FILE, &byte, 1 );
+	if ( got == FS_MISSING )
+	{
+		got = create( s, USB_FILE );
+	}
+	got = settle( s, got );
+	got = got < 0 ? got : load( s, USB_FILE, &byte, 1 );
+	return got >= 0 || fail( s, USB_FILE " could not be created: %s.", meaning( got ) );
+}
+
 static bool carry_on( struct setup* s )
 {
 	struct record* r = &s->last;
@@ -792,6 +858,15 @@ static bool carry_on( struct setup* s )
 			return false;
 		}
 	}
+	if ( r->usb )
+	{
+		// After config.txt: with this file and without vitastream, VitaCompanion takes the cable for itself.
+		tell( s, "Create", USB_NAME );
+		if ( !put_usb( s ) )
+		{
+			return false;
+		}
+	}
 	return mark( s, "done" );
 }
 
@@ -799,6 +874,7 @@ bool setup_install( struct setup* s )
 {
 	char            before[65], now[65], parts[PARTS][65];
 	enum part_state states[PARTS];
+	int             usb = s->usb;
 	s->why[0] = s->kept[0] = 0;
 	hash_text( s->config, s->config_len, before );
 	for ( int i = 0; i < PARTS; i++ )
@@ -808,7 +884,7 @@ bool setup_install( struct setup* s )
 	}
 	setup_look( s );
 	hash_text( s->config, s->config_len, now );
-	bool changed = strcmp( before, now ) != 0;
+	bool changed = strcmp( before, now ) != 0 || usb != s->usb;
 	for ( int i = 0; i < PARTS; i++ )
 	{
 		changed |= states[i] != s->part[i].state || strcmp( parts[i], s->part[i].hash ) != 0;
@@ -825,7 +901,7 @@ bool setup_install( struct setup* s )
 		                                                           : "The last run is not finished." );
 	}
 
-	struct record r = { .number = s->last.number + 1, .ready = true };
+	struct record r = { .number = s->last.number + 1, .usb = s->make_usb, .ready = true };
 	for ( int i = 0; i < PARTS; i++ )
 	{
 		r.line[i] = s->line[i];
@@ -904,6 +980,22 @@ static bool undo_part( struct setup* s, int part )
 	return got >= 0 || fail( s, "%s could not be put back: %s.", part_name[part], meaning( got ) );
 }
 
+// Only an empty file is the one that the install made.
+static bool undo_usb( struct setup* s )
+{
+	char byte;
+	int  got = load( s, USB_FILE, &byte, 1 );
+	if ( got > 0 )
+	{
+		leave( s, USB_NAME " is not empty any more, so it stays." );
+	}
+	else if ( got == 0 )
+	{
+		got = drop( s, USB_FILE );
+	}
+	return got >= 0 || got == FS_MISSING || fail( s, USB_FILE " could not be removed: %s.", meaning( got ) );
+}
+
 bool setup_undo( struct setup* s, bool even_if_changed )
 {
 	s->why[0] = s->kept[0] = 0;
@@ -948,6 +1040,14 @@ bool setup_undo( struct setup* s, bool even_if_changed )
 			}
 		}
 		if ( ( s->config_state != CONFIG_BEFORE || s->config_len != s->before_len ) && !put_config( s, s->before, s->before_len ) )
+		{
+			return false;
+		}
+	}
+	if ( r->usb )
+	{
+		tell( s, "Remove", USB_NAME );
+		if ( !undo_usb( s ) )
 		{
 			return false;
 		}

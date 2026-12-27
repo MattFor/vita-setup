@@ -29,6 +29,18 @@ static const char usual[] =
 static const char windows[] = "*KERNEL\r\nur0:tai/storagemgr.skprx\r\n*main\r\nur0:tai/henkaku.suprx";
 static const char with_old[] =
 		"*KERNEL\nur0:tai/vitacompanion_kernel.skprx\nur0:tai/storagemgr.skprx\n*main\nur0:tai/henkaku.suprx\nur0:tai/vitacompanion.suprx\n";
+// The record of the build before 1.0.0 that did not make the empty file: byte for byte what it wrote for `usual`.
+static const char old_record[] =
+		"vita-setup 1\n"
+		"backup config-2026-12-27-023405.txt ec3d7db32d8fe1766bf3bc7d422f69a26ff95d93d949e17a31326d4baf1047e9 61f345b0260c1cefc1eb5e66af6d23b0276943eaefcbb8e0cce820609b66ad85\n"
+		"line vitacompanion_kernel.skprx\n"
+		"file vitacompanion_kernel.skprx a90506193da297a2a195dea1f604f9f5f384d537256ab5e1f735a701cbb477bf \n"
+		"line vitacompanion.suprx\n"
+		"file vitacompanion.suprx 4941c71a90f9b187b20608dbcbbfb039b2bbf42b6082c89741909c99ed0ec03f \n"
+		"line vitastream.skprx\n"
+		"file vitastream.skprx 62d85380575737e8c0acbbcb8069a259ef8c8ad240a9961646ce0383e5a82a0e \n"
+		"ready 522ac04883a7e4d89b5bba72cb937e17b5159c99e10c36f19c8656eefb457a3b\n"
+		"\ndone\n";
 static const char only_user[] = "*KERNEL\nur0:tai/storagemgr.skprx\n*main\nur0:tai/vitacompanion.suprx\nur0:tai/henkaku.suprx\n";
 
 static void console( struct sim* sim, const char* config )
@@ -139,6 +151,8 @@ static void check_start( struct sim* sim, const char* old, struct sim* first )
 			CHECK( twin && twin->len == file->len && memcmp( twin->data, file->data, file->len ) == 0 );
 		}
 	}
+	struct sim_file *usb = sim_find( first, FILE_USB ), *twin = sim_find( sim, FILE_USB );
+	CHECK( usb ? twin && is( sim, FILE_USB, usb->data ) : !twin || !twin->len );
 }
 
 struct story
@@ -149,17 +163,32 @@ struct story
 	const char* files[3]; // what lies in ur0:tai before
 	const char* added;    // what the new config.txt has at its end
 	bool        second;   // VitaCompanion is there from an earlier install by this app
+	const char* usb;      // what the file for the cable holds before, or NULL when it is not there
+	bool        old;      // all is there from an install by the build that did not make that file
 };
 
 static const struct story stories[] = {
-	{ "fresh", usual, false, { 0 }, "*KERNEL\n" FILE_KERNEL "\n*main\n" FILE_USER "\n", false },
-	{ "fresh, with vitastream", usual, true, { 0 }, "*KERNEL\n" FILE_KERNEL "\n" FILE_STREAM "\n*main\n" FILE_USER "\n", false },
-	{ "CRLF, no end of line", windows, true, { 0 }, "\r\n*KERNEL\r\n" FILE_KERNEL "\r\n" FILE_STREAM "\r\n*main\r\n" FILE_USER "\r\n", false },
-	{ "older files", with_old, false, { "old kernel\n", "old user\n" }, "", false },
-	{ "older files, with vitastream", with_old, true, { "old kernel\n", "old user\n", "old stream\n" }, "*KERNEL\n" FILE_STREAM "\n", false },
-	{ "older version without its kernel plugin", only_user, false, { 0, "old user\n" }, "*KERNEL\n" FILE_KERNEL "\n", false },
-	{ "vitastream after VitaCompanion", usual, true, { 0 }, "*KERNEL\n" FILE_KERNEL "\n*main\n" FILE_USER "\n*KERNEL\n" FILE_STREAM "\n", true },
+	{ "fresh", usual, false, { 0 }, "*KERNEL\n" FILE_KERNEL "\n*main\n" FILE_USER "\n", .second = false },
+	{ "fresh, with vitastream", usual, true, { 0 }, "*KERNEL\n" FILE_KERNEL "\n" FILE_STREAM "\n*main\n" FILE_USER "\n", .second = false },
+	{ "CRLF, no end of line", windows, true, { 0 }, "\r\n*KERNEL\r\n" FILE_KERNEL "\r\n" FILE_STREAM "\r\n*main\r\n" FILE_USER "\r\n", .second = false },
+	{ "older files", with_old, false, { "old kernel\n", "old user\n" }, "", .second = false },
+	{ "older files, with vitastream", with_old, true, { "old kernel\n", "old user\n", "old stream\n" }, "*KERNEL\n" FILE_STREAM "\n", .second = false },
+	{ "older version without its kernel plugin", only_user, false, { 0, "old user\n" }, "*KERNEL\n" FILE_KERNEL "\n", .second = false },
+	{ "vitastream after VitaCompanion", usual, true, { 0 }, "*KERNEL\n" FILE_KERNEL "\n*main\n" FILE_USER "\n*KERNEL\n" FILE_STREAM "\n", .second = true },
+	{ "only the file for the cable, after an old build", usual, true, { 0 }, "*KERNEL\n" FILE_KERNEL "\n" FILE_STREAM "\n*main\n" FILE_USER "\n", .old = true },
+	{ "vitastream after VitaCompanion, the empty file is there", usual, true, { 0 }, "*KERNEL\n" FILE_KERNEL "\n*main\n" FILE_USER "\n*KERNEL\n" FILE_STREAM "\n", .second = true, .usb = "" },
 };
+
+// The console as the build that did not make the file for the cable left it.
+static void old_console( struct sim* sim )
+{
+	console( sim, usual );
+	sim_text( sim, FILE_USB, "" );
+	start( sim );
+	setup_plan( &s, true );
+	CHECK( setup_install( &s ) && is( sim, "ur0:tai/vita-setup-1.txt", old_record ) );
+	sim_remove( sim, FILE_USB );
+}
 
 static void begin( const struct story* story, struct sim* sim )
 {
@@ -177,6 +206,14 @@ static void begin( const struct story* story, struct sim* sim )
 		start( sim );
 		setup_plan( &s, false );
 		CHECK( setup_install( &s ) );
+	}
+	if ( story->old )
+	{
+		old_console( sim );
+	}
+	if ( story->usb )
+	{
+		sim_text( sim, FILE_USB, story->usb );
 	}
 }
 
@@ -213,7 +250,8 @@ static void recover( struct sim* sim, struct sim* first, struct sim* done, struc
 			CHECK( equal( spare, first ) || equal( spare, done ) );
 			continue;
 		}
-		CHECK( s.config_state <= CONFIG_NEW && !s.danger );
+		// An install that calls itself done has done everything.
+		CHECK( s.config_state <= CONFIG_NEW && !s.danger && s.phase != PHASE_DONE );
 		if ( s.phase == PHASE_CUT && way == 0 )
 		{
 			CHECK( s.can_finish );
@@ -258,6 +296,11 @@ static void cut_everywhere( const struct story* story, struct sim* from, enum ac
 			{
 				// Between two calls config.txt is the old or the new file, byte for byte.
 				CHECK( is( sim, CONFIG, old ) || is( sim, CONFIG, sim_find( done, CONFIG )->data ) );
+			}
+			if ( what != UNDO && !sim_find( first, FILE_USB ) && sim_find( sim, FILE_USB ) )
+			{
+				// VitaCompanion never gets the cable before vitastream is there to share it.
+				CHECK( is( sim, CONFIG, sim_find( done, CONFIG )->data ) && is( sim, FILE_STREAM, "new stream\n" ) );
 			}
 			recover( sim, first, done, spare );
 			if ( !depth )
@@ -314,6 +357,7 @@ static void fail_everywhere( const struct story* story, struct sim* from, enum a
 			if ( whole )
 			{
 				CHECK( equal( &sim, what == UNDO ? first : done ) || is( &sim, CONFIG, sim_find( what == UNDO ? first : done, CONFIG )->data ) );
+				CHECK( !sim_find( &sim, FILE_USB ) == !sim_find( what == UNDO ? first : done, FILE_USB ) );
 			}
 			recover( &sim, first, done, &spare );
 		}
@@ -403,6 +447,7 @@ static void run_out_of_space( const struct story* story, struct sim* first, stru
 {
 	static struct sim sim, spare;
 	int64_t           used = first->space - done->space + 400;
+	bool              full = false;
 	for ( int64_t space = 0; space < used; space++ )
 	{
 		snprintf( at, sizeof( at ), "%s: %d bytes free", story->name, ( int )space );
@@ -413,10 +458,12 @@ static void run_out_of_space( const struct story* story, struct sim* first, stru
 		bool whole          = install( &sim, story->stream );
 		failures += !whole;
 		CHECK( whole || strstr( s.why, "no space is left" ) || strstr( s.why, "could not be written" ) );
+		full |= !whole && strstr( s.why, FILE_USB " could not be created: no space is left" );
 		check_start( &sim, old, first );
 		sim.space = 1 << 28;
 		recover( &sim, first, done, &spare );
 	}
+	CHECK( full == ( !sim_find( first, FILE_USB ) && sim_find( done, FILE_USB ) ) );
 }
 
 static void tell_story( const struct story* story )
@@ -435,12 +482,14 @@ static void tell_story( const struct story* story )
 	CHECK( is( &done, CONFIG, want ) );
 	CHECK( is( &done, FILE_KERNEL, "new kernel\n" ) && is( &done, FILE_USER, "new user\n" ) );
 	CHECK( !story->stream || is( &done, FILE_STREAM, "new stream\n" ) );
+	CHECK( story->stream || story->usb ? is( &done, FILE_USB, story->usb ? story->usb : "" ) : !sim_find( &done, FILE_USB ) );
+	CHECK( s.last.usb == ( story->stream && !story->usb ) );
 	check_start( &done, old, &first );
 
 	// A second install changes nothing.
 	sim_copy( &sim, &done );
 	start( &sim );
-	CHECK( s.phase == PHASE_DONE && s.config_state == ( *story->added ? CONFIG_NEW : CONFIG_BEFORE ) && !s.danger );
+	CHECK( s.phase == PHASE_DONE && s.config_state == ( strcmp( want, old ) ? CONFIG_NEW : CONFIG_BEFORE ) && !s.danger );
 	setup_plan( &s, story->stream );
 	CHECK( s.changes == 0 && !*s.note && s.next_len == s.config_len && sim.changes == 0 );
 	CHECK( !setup_install( &s ) && sim.changes == 0 );
@@ -609,6 +658,211 @@ static void older_plugin_gone( void )
 	sim_clear( &sim );
 }
 
+// Whether the console is as before the install, and the file for the cable as `usb` says.
+static bool as_before( struct sim* sim, struct sim* first, const char* usb )
+{
+	static struct sim want;
+	sim_copy( &want, first );
+	if ( usb )
+	{
+		sim_text( &want, FILE_USB, usb );
+	}
+	return equal( sim, &want ) && is( sim, CONFIG, usual );
+}
+
+// The file for the cable, when somebody else touches it.
+static void cable_file( void )
+{
+	static struct sim first, done, sim, before;
+	strcpy( at, "something is in the file before the install" );
+	console( &first, usual );
+	sim_copy( &sim, &first );
+	sim_text( &sim, FILE_USB, "theirs" );
+	start( &sim );
+	CHECK( install( &sim, true ) && !s.last.usb && is( &sim, FILE_USB, "theirs" ) );
+	CHECK( setup_undo( &s, false ) && !*s.why && as_before( &sim, &first, "theirs" ) );
+
+	sim_copy( &done, &first );
+	start( &done );
+	CHECK( install( &done, true ) && s.last.usb && is( &done, FILE_USB, "" ) );
+	// Deleted after the install, or written into: the undo leaves that, also after a cut at any step.
+	for ( int way = 0; way < 2; way++ )
+	{
+		const char* usb = way ? "theirs" : NULL;
+		sim_copy( &before, &done );
+		way ? sim_text( &before, FILE_USB, usb ) : ( void )sim_remove( &before, FILE_USB );
+		for ( int step = 0;; step++ )
+		{
+			for ( int cut = 0; cut < CUTS; cut++ )
+			{
+				snprintf( at, sizeof( at ), "file %s, cut %d at step %d of the undo", way ? "with text" : "deleted", cut, step );
+				sim_copy( &sim, &before );
+				start( &sim );
+				sim.cut_at = step;
+				sim.cut    = cut;
+				bool whole = setup_undo( &s, false );
+				if ( !sim.dead )
+				{
+					CHECK( whole && as_before( &sim, &first, usb ) );
+					CHECK( way ? strstr( s.why, "not empty any more, so it stays" ) != NULL : !*s.why );
+					break;
+				}
+				cuts++;
+				start( &sim );
+				CHECK( s.phase == PHASE_NONE || setup_undo( &s, false ) );
+				CHECK( as_before( &sim, &first, usb ) );
+			}
+			if ( step && !sim.dead )
+			{
+				break;
+			}
+		}
+	}
+
+	strcpy( at, "the file is not readable" );
+	sim_copy( &sim, &done );
+	sim.unreadable = FILE_USB;
+	sim_text( &sim, CONFIG, "damaged" );
+	start( &sim );
+	CHECK( !setup_undo( &s, true ) && strstr( s.why, FILE_USB " could not be removed" ) );
+	CHECK( is( &sim, CONFIG, usual ) && sim_find( &sim, "ur0:tai/vita-setup-1.txt" ) && sim_find( &sim, FILE_USB ) );
+	sim.unreadable = NULL;
+	start( &sim );
+	CHECK( s.phase == PHASE_UNDO && setup_undo( &s, false ) && equal( &sim, &first ) && is( &sim, CONFIG, usual ) );
+	sim_copy( &sim, &first );
+	sim_text( &sim, FILE_USB, "" );
+	sim.unreadable = FILE_USB;
+	sim_copy( &before, &sim );
+	start( &sim );
+	setup_plan( &s, true );
+	CHECK( strstr( s.blocked, FILE_USB " could not be read" ) && !setup_install( &s ) && equal( &sim, &before ) );
+	setup_plan( &s, false );
+	CHECK( !*s.blocked && !s.make_usb );
+
+	strcpy( at, "the file comes while the app runs" );
+	sim_copy( &sim, &first );
+	start( &sim );
+	setup_plan( &s, true );
+	sim_text( &sim, FILE_USB, "" );
+	sim_copy( &before, &sim );
+	CHECK( !setup_install( &s ) && strstr( s.why, "changed while the app ran" ) && equal( &sim, &before ) );
+
+	strcpy( at, "the first choice never makes the file" );
+	sim_copy( &sim, &done );
+	sim_remove( &sim, FILE_USB );
+	start( &sim );
+	setup_plan( &s, false );
+	CHECK( s.usb == FS_MISSING && !s.changes && !setup_install( &s ) && !sim_find( &sim, FILE_USB ) );
+
+	strcpy( at, "a vitastream of their own" );
+	sim_text( &sim, FILE_STREAM, "own build" );
+	start( &sim );
+	setup_plan( &s, true );
+	CHECK( !s.changes && !*s.blocked && strstr( s.note, "is not a version that this app knows" ) );
+
+	const struct
+	{
+		const char* text;
+		bool        off;
+	} settings[] = {
+		{ "screen=on\nspeakers=on\nlowmemory=off\nnosleep=on\nserial=on\n", false },
+		{ "", false },
+		{ "#serial=off\n; serial=off\nserial=1", false },
+		{ "screen=off\nserial=off\n", true },
+		{ "screen=on\r\n Serial = OFF ; no port\r\n", true },
+		{ "\xEF\xBB\xBFserial=0", true },
+	};
+	for ( unsigned i = 0; i < sizeof( settings ) / sizeof( *settings ); i++ )
+	{
+		for ( int there = 0; there < 2; there++ )
+		{
+			snprintf( at, sizeof( at ), "settings %u of vitastream, plugins %s", i, there ? "there" : "not there" );
+			sim_copy( &sim, there ? &done : &first );
+			if ( there )
+			{
+				sim_remove( &sim, FILE_USB );
+			}
+			sim_text( &sim, STREAM_SETTINGS, settings[i].text );
+			sim_copy( &before, &sim );
+			start( &sim );
+			setup_plan( &s, true );
+			CHECK( s.make_usb && settings[i].off == ( strstr( s.blocked, "has serial=off" ) != NULL ) && settings[i].off == ( *s.blocked != 0 ) );
+			CHECK( setup_install( &s ) == !settings[i].off );
+			CHECK( settings[i].off ? equal( &sim, &before ) : is( &sim, FILE_USB, "" ) && is( &sim, STREAM_SETTINGS, settings[i].text ) );
+		}
+	}
+	strcpy( at, "serial=off, and all is there" );
+	sim_copy( &sim, &done );
+	sim_text( &sim, STREAM_SETTINGS, "serial=off" );
+	start( &sim );
+	setup_plan( &s, true );
+	CHECK( !s.changes && !*s.blocked );
+	sim_clear( &first );
+	sim_clear( &done );
+	sim_clear( &sim );
+	sim_clear( &before );
+}
+
+// The build that did not make the file for the cable: its complete and its cut installs.
+static void old_build( void )
+{
+	static struct sim first, done, sim, spare;
+	strcpy( at, "old build" );
+	console( &first, usual );
+	old_console( &done );
+	sim_copy( &sim, &done );
+	start( &sim );
+	CHECK( s.phase == PHASE_DONE && s.config_state == CONFIG_NEW && !s.danger && !s.last.usb && s.usb == FS_MISSING );
+	CHECK( setup_undo( &s, false ) && !*s.why && as_before( &sim, &first, NULL ) );
+	cut_everywhere( &stories[1], &done, UNDO, &first, &done, usual, 0 );
+	fail_everywhere( &stories[1], &done, UNDO, &first, &done, usual );
+
+	// The file alone, then an undo of each install.
+	sim_copy( &sim, &done );
+	start( &sim );
+	setup_plan( &s, true );
+	sim.fail_sync = sim.syncs + 2;
+	CHECK( !setup_install( &s ) && strstr( s.why, FILE_USB " could not be created" ) );
+	start( &sim );
+	CHECK( s.phase == PHASE_CUT && setup_undo( &s, false ) && equal( &sim, &done ) );
+	setup_look( &s );
+	setup_plan( &s, true );
+	CHECK( s.make_usb && s.changes == 1 && setup_install( &s ) );
+	CHECK( s.last.number == 2 && !*s.last.backup && is( &sim, FILE_USB, "" ) );
+	CHECK( is( &sim, "ur0:tai/vita-setup-1.txt", old_record ) && is( &sim, CONFIG, sim_find( &done, CONFIG )->data ) );
+	CHECK( setup_undo( &s, false ) && equal( &sim, &done ) && is( &sim, "ur0:tai/vita-setup-1.txt", old_record ) );
+	CHECK( setup_undo( &s, false ) && as_before( &sim, &first, NULL ) );
+
+	// With the file there, the install writes what the old build wrote, so each cut leaves what a cut left then.
+	for ( int step = 1;; step++ )
+	{
+		for ( int cut = 0; cut < CUTS; cut++ )
+		{
+			snprintf( at, sizeof( at ), "old build, cut %d at step %d", cut, step );
+			sim_copy( &sim, &first );
+			sim_text( &sim, FILE_USB, "" );
+			start( &sim );
+			sim.cut_at = step;
+			sim.cut    = cut;
+			bool whole = install( &sim, true );
+			if ( !sim.dead )
+			{
+				CHECK( whole );
+				goto end;
+			}
+			cuts++;
+			start( &sim );
+			sim_remove( &sim, FILE_USB );
+			recover( &sim, &first, &done, &spare );
+		}
+	}
+end:
+	sim_clear( &first );
+	sim_clear( &done );
+	sim_clear( &sim );
+	sim_clear( &spare );
+}
+
 struct refusal
 {
 	const char* config;
@@ -703,7 +957,7 @@ static void refusals( void )
 	console( &sim, "*KERNEL\n" FILE_STREAM "\n*main\n" );
 	start( &sim );
 	setup_plan( &s, true );
-	CHECK( s.copy[STREAM] && s.changes == 5 );
+	CHECK( s.copy[STREAM] && s.changes == 6 );
 	sim.unreadable = FILE_STREAM;
 	sim_copy( &before, &sim );
 	CHECK( !setup_install( &s ) && strstr( s.why, "changed while the app ran" ) && equal( &sim, &before ) );
@@ -857,6 +1111,14 @@ static void random_consoles( int seconds )
 		{
 			sim_text( &sim, "ux0:data/vitacompanion.suprx", versions[rand() % 2 ? 1 : 4] );
 		}
+		if ( rand() % 3 == 0 )
+		{
+			sim_text( &sim, FILE_USB, rand() % 2 ? "" : "something" );
+		}
+		if ( rand() % 3 == 0 )
+		{
+			sim_text( &sim, STREAM_SETTINGS, rand() % 4 ? "screen=on\nserial=on\n" : "screen=on\nserial=off\n" );
+		}
 		sim.no_resize = rand() % 5 ? 0 : 1 + rand() % 2;
 		sim.no_sync   = rand() % 5 == 0;
 		sim_copy( &first, &sim );
@@ -889,6 +1151,7 @@ static void random_consoles( int seconds )
 		{
 			setup_plan( &s, stream );
 			CHECK( !s.changes );
+			CHECK( stream && s.part[STREAM].state == PART_CURRENT ? s.usb >= 0 : !s.last.usb );
 		}
 		if ( sim.unreadable )
 		{
@@ -935,6 +1198,8 @@ int main( int argc, char** argv )
 	{
 		changed_config();
 		older_plugin_gone();
+		cable_file();
+		old_build();
 		refusals();
 	}
 	if ( strcmp( only, "random" ) == 0 )

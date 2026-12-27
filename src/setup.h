@@ -3,6 +3,9 @@
 
 #include "config.h"
 
+// VitaCompanion uses the cable by itself only when this file is in ur0:tai (its src/usb.c, AUTO_FILE). It is empty.
+#define USB_NAME "vitacompanion_usb.txt"
+
 enum
 {
 	FS_MISSING = -1, // no such file
@@ -66,6 +69,7 @@ struct record
 		char hash[65];   // empty: not part of this install
 		char before[65]; // the file that was there, or empty
 	} file[PARTS];
+	bool usb; // the install makes USB_NAME, because it was not there
 	bool ready, done, undo;
 };
 
@@ -109,6 +113,7 @@ struct setup
 		const char*     version; // NULL when the file is missing or unknown
 		char            hash[65];
 	} part[PARTS];
+	int               usb; // USB_NAME: FS_MISSING, FS_ERROR, 0 when it is empty, 1 when something is in it
 	int64_t           space;
 	struct record     last;
 	enum phase        phase;
@@ -126,6 +131,7 @@ struct setup
 	char blocked[240]; // why this choice cannot be installed, or empty
 	char note[240];    // what stays as it is although this app would have it otherwise, or empty
 	bool copy[PARTS], line[PARTS];
+	bool make_usb;
 	int  changes;
 	char next[CONFIG_ROOM];
 	int  next_len;

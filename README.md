@@ -20,7 +20,7 @@ under [Install](#install) work from the first release.
 - Checks each copied file with SHA-256. Only then does `config.txt` get its new lines, after a dated backup.
 - Keeps every other byte of `config.txt`: comments, order and line ends.
 - Survives a power cut at every step. The next start of the app finishes the install or undoes it.
-- Undo puts the old `config.txt` back and removes only the files that the app copied.
+- Undo puts the old `config.txt` back and removes only the files that the app made.
 - Holds the unchanged files of both projects and makes no network connection.
 
 PlayStation and PS Vita are trademarks of Sony Interactive Entertainment Inc. This project is not affiliated with or
@@ -47,6 +47,9 @@ https://github.com/MattFor/vita-setup/releases/latest/download/vita-setup.vpk
 
 The first screen shows what is on the console and what would change. After the warnings and a confirmation, the app
 installs the plugins and offers a restart. The plugins load at the next start of the console.
+
+With picture and sound, the plugins take the USB cable: VitaCompanion answers there 15 seconds after the start, and
+Content Manager cannot use it. With files and buttons alone, VitaCompanion uses only the network.
 
 **VitaCompanion has no password.** Anybody in the same network can read files and press buttons, so use it only in a
 trusted network.

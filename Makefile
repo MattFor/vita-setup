@@ -49,7 +49,7 @@ $(BUILD)/vita-setup.vpk: $(BUILD)/eboot.bin $(BUILD)/param.sfo $(BUILD)/plugins 
 		licences/vitastream-source.txt=$(BUILD)/vitastream-source.txt licences/vita-setup.txt=LICENSE
 
 # Each test runs by itself, so `make -j4 test` runs them at the same time.
-STORIES := 0 1 2 3 4 5 6 rest random
+STORIES := 0 1 2 3 4 5 6 7 8 rest random
 FUZZ_SECONDS ?= 45
 RANDOM_SECONDS ?= 45
 HOST := $(HOSTCC) $(WARN) -g -fsanitize=address,undefined -Itests/taihen-parser
