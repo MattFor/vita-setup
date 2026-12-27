@@ -1,0 +1,28 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{c,h,py}]
+indent_style = tab
+
+[Makefile]
+indent_style = tab
+
+[*.{json,yml,yaml,toml,md}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# The texts of others stay as they are.
+[{licences,tests/taihen-parser}/**]
+indent_style = unset
+indent_size = unset
+trim_trailing_whitespace = unset
+insert_final_newline = unset
