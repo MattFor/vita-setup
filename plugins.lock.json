@@ -1,0 +1,102 @@
+{
+  "vitacompanion": {
+    "version": "1.13",
+    "licence": "MIT",
+    "source": "https://github.com/devnoname120/vitacompanion/tree/e483e1bc1621e46aeafc1cbb38e64a74cb2e74dd",
+    "files": {
+      "vitacompanion.suprx": {
+        "url": "https://github.com/devnoname120/vitacompanion/releases/download/1.13/vitacompanion.suprx",
+        "size": 52953,
+        "sha256": "88380752e712321000166c47a33d18dfadca68acf570a1443d996359b385a4a5"
+      },
+      "vitacompanion_kernel.skprx": {
+        "url": "https://github.com/devnoname120/vitacompanion/releases/download/1.13/vitacompanion_kernel.skprx",
+        "size": 15604,
+        "sha256": "d1f00fb63cb8879252dee67c14a8db9aaa59f00003d1c5d3150de52c2992d00e"
+      }
+    },
+    "older": {
+      "1.12": {
+        "vitacompanion.suprx": "cfd9cde0f4f469431c9c0f0b66ce726c7353ba12044421644b13eac45101322d",
+        "vitacompanion_kernel.skprx": "dd3d16dc6623ad37f8b59d5c638e276920acd7083b4c1b3a85a9f657d4b1f6db"
+      },
+      "1.11": {
+        "vitacompanion.suprx": "a65e011f2caaa0180de33157240bee764616c5985c5efe01feaa3fc332fea350",
+        "vitacompanion_kernel.skprx": "587f540cddb0d1149317e584d4f4215d76c08b587776ae30af94e1c1db099a97"
+      },
+      "1.10": {
+        "vitacompanion.suprx": "d4ecd5cf31b349056ffe34e8e86b0ad50e16049f398508077a2d2e853ace3c29",
+        "vitacompanion_kernel.skprx": "105ea012e2aefa2611ce612888eb6f4576da0ca9df34f08bdb785747d2caad57"
+      },
+      "1.09": {
+        "vitacompanion.suprx": "ef4cec9e3faaae5921fb0b96cb0b648256ce8d95b64ea037b2061e10c891d632",
+        "vitacompanion_kernel.skprx": "5e637d08dcbf7f878311a2c7cfc580e653abcd3839f4a683167252913cc1bfe6"
+      },
+      "1.08": {
+        "vitacompanion.suprx": "88e212423c8594dc0509e62d0a11ed1569750d2b759cc88bd1af814da630d085",
+        "vitacompanion_kernel.skprx": "3f83ea22fe2435604d1b86ee67b8e9a2c52bf627000af44a7c9aeadc8bdbbb5b"
+      },
+      "1.07": {
+        "vitacompanion.suprx": "7ca14a00e853c26b836c78235e049d4386406e824284c22ce086b4b40e12c564",
+        "vitacompanion_kernel.skprx": "6647230b99ea1f8562d960c295a559269775fa7ff7e96af119b954c68a0ed17e"
+      },
+      "1.06": {
+        "vitacompanion.suprx": "ba0c971464339eaf6cb4267057505d91e745e7cc6dbf5fd75f1023e1128f03b8",
+        "vitacompanion_kernel.skprx": "625361ace4b3f1e80ee69dca6f449c01566cc4664c179cd419dbcc11dd8bf130"
+      },
+      "1.05": {
+        "vitacompanion.suprx": "be37ada2d77a02ef6b7b3f13457c00152c4d27f9c062b6c6fea18177739c00a8"
+      },
+      "1.04": {
+        "vitacompanion.suprx": "d793c41070a9b197e4aa1299b7452c666a766fc0975dd2a84c7ddbcff812b3c3"
+      },
+      "1.03": {
+        "vitacompanion.suprx": "da25656ec63a50e332974003d27ccb450b5bf05f8382c83dc7c13dae8fe49fb3"
+      },
+      "1.02": {
+        "vitacompanion.suprx": "89faece11c98d498700e9171ecd96dca49f08304bf034d622e4809ab5c1130bb"
+      },
+      "1.01": {
+        "vitacompanion.suprx": "47e11315ab3499fe710498a6f85131fe4a3e4818170e5143f0742e8902c18473"
+      },
+      "1.00": {
+        "vitacompanion.suprx": "ff2bf5d3f0f5d2202640dc3531947f66bc003c37eb743c647f3cab8e016ea6ff"
+      }
+    }
+  },
+  "vitastream": {
+    "version": "2.5",
+    "licence": "GPL-3.0-only",
+    "source": "https://github.com/devnoname120/vitastream/tree/e77a34f1eaef6c5874c36e693356f74bba32b553",
+    "files": {
+      "vitastream.skprx": {
+        "url": "https://github.com/devnoname120/vitastream/releases/download/v2.5/vitastream.skprx",
+        "size": 28440,
+        "sha256": "03027f74702f59fe5bb0ceae67d6bb11c77eaa971eb380980a94ebe203c4e439"
+      }
+    },
+    "older": {
+      "2.4": {
+        "vitastream.skprx": "28ae5cbd9684e8e717bf38091191d771509ce8cf6fdd2f317a5d34a027de393d"
+      },
+      "2.3": {
+        "vitastream.skprx": "cafb802a8d095c4ae4ac0b585a6f08a76d0edb0a9d85fda97fe57b6943462296"
+      },
+      "2.2": {
+        "vitastream.skprx": "8ce117ae985f701ff063c5d07175c6bd142db380c92fc027814860794ccfffcf"
+      },
+      "2.1": {
+        "vitastream.skprx": "f9743c84541360ca7ffd76ee0a138a24b083970c76cc2d447dff3810c4ec2fd8"
+      },
+      "2.0": {
+        "vitastream.skprx": "1ad98823c0f8b527c0797d64a62caa886f3c0101acbef3f04df10d5bdd90ca87"
+      },
+      "1.9": {
+        "vitastream.skprx": "4fd1145f4ef8705775eb3bd184d1666c43938fb125eb81aa6daa61d722343d87"
+      },
+      "1.8": {
+        "vitastream.skprx": "0e9b9ee25477d48b4f1705cc6aa911442c7974840613fe82bd17d3c2989e70e0"
+      }
+    }
+  }
+}
