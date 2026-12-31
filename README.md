@@ -9,7 +9,7 @@
 
 Installs VitaCompanion and vitastream on a modded PlayStation Vita, with a backup and an undo.
 
-![Four screens of Vita Setup: the changes line by line, the warnings, the end of an install, and the return after a cut](docs/images/showcase.png)
+![Vita Setup on the console: every change before the install, the warnings, a power cut in the middle, and the next start that finishes the job](docs/images/power-cut.webp)
 
 The programs on [vita.mattfor.com](https://vita.mattfor.com) need these two plugins.
 
