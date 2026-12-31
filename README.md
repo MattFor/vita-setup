@@ -23,7 +23,7 @@ The programs on [vita.mattfor.com](https://vita.mattfor.com) need these two plug
 - Undo puts the old `config.txt` back and removes only the files that the app made.
 - Holds the unchanged files of both projects and makes no network connection.
 
-PlayStation and PS Vita are trademarks of Sony Interactive Entertainment Inc. This project is not affiliated with or
+PlayStation and PS Vita are trademarks of [Sony Interactive Entertainment](https://sonyinteractive.com/en/) Inc. This project is not affiliated with or
 endorsed by Sony.
 
 ## Requirements
@@ -79,5 +79,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT, see [LICENSE](LICENSE). By [MattFor](https://github.com/MattFor).
 
-The plugins in the VPK keep their own licences: VitaCompanion is MIT, vitastream is GPL-3.0. The texts are in
+The plugins in the VPK keep their own licences: [VitaCompanion](https://github.com/devnoname120/vitacompanion) is MIT, [vitastream](https://github.com/devnoname120/vitastream) is GPL-3.0. The texts are in
 [licences](licences), and each release has the source of vitastream.
